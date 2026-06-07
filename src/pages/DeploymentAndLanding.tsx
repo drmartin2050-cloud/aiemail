@@ -386,17 +386,137 @@ TECH STACK RECOMMENDATION FOR RECONSTRUCTION:
         <div className="space-y-6 animate-fade-in" style={{ direction: isAr ? "rtl" : "ltr" }}>
           
           {/* Main Info warning about AI Studio and Free hosting */}
-          <div className="p-4 bg-amber-500/10 dark:bg-amber-950/20 border border-amber-500/20 rounded-2xl flex items-start gap-3 text-right">
-            <Info className="h-5 w-5 text-amber-500 shrink-0 mt-0.5" />
+          <div className="p-4 bg-amber-500/10 dark:bg-amber-950/20 border border-amber-500/20 rounded-2xl flex items-start gap-4 text-right">
+            <Info className="h-5 w-5 text-amber-500 shrink-0 mt-0.5 animate-pulse" />
             <div className="space-y-1">
-              <h4 className="font-sans font-black text-xs text-amber-800 dark:text-amber-400">
-                {isAr ? "تنويه هام حول تكلفة النشر المدفوع داخل استوديو تيسير التطوير" : "Important facts about hosting charges on cloud platform providers"}
+              <h4 className="font-sans font-black text-xs text-amber-850 dark:text-amber-400">
+                {isAr ? "تحذير هام ومساعدة حول النشر الخارجي وتجنب التكلفة" : "Important facts about hosting charges on cloud platform providers"}
               </h4>
               <p className="text-[11px] text-amber-700/90 dark:text-amber-300/80 leading-relaxed font-sans">
                 {isAr 
-                  ? "يتطلب استوديو جوجل للتطوير اشتراكاً لنشر التطبيقات بسبب اعتماد خوادم الحوسبة Cloud Run والخدمات الأساسية المدفوعة. لكن لا تقلق! هذا المشروع عبارة عن تطبيق React (Single Page Application) نظيف بالكامل، مما يعني أنه يمكنك تصديره كمجلد ثابت ونشره مجاناً بنسبة 100% وإلى الأبد على مزودي الاستضافة العالميين مثل Vercel أو Netlify دون دفع أي سنت."
+                  ? "تحتاج الخدمات السحابية في هذا الاستوديو لاشتراك مدفوع لكي تنشر موقعك المباشر. ولكن لأن كود هذا البرنامج تم بناؤه بنظام كود SPA (موقع واجهة أمامية كامل)، يمكنك تحميل كود المشروع بصيغة ZIP مجاناً بالكامل ورفعه على Google Drive لتخزينه، أو سحبه مباشرة إلى موقع Netlify المجاني ليعمل موقعك الخاص مجاناً وباسمك دون دفع أي قرش!"
                   : "Google AI Studio leverages professional autoscaling containers, which requires premium subscription tier. Fortunately, this application is a standard client-side SPA (Single Page Application) made in standard Vite and React. This means you can host the static build on global CDN networks like Vercel, Netlify, or Github Pages completely for FREE, without any cost!"}
               </p>
+            </div>
+          </div>
+
+          {/* Interactive Illustrated Guide: How to Export and Deploy */}
+          <div className="bg-gradient-to-r from-indigo-50/10 to-indigo-500/5 dark:from-indigo-950/20 dark:to-indigo-950/10 border border-indigo-150/50 dark:border-indigo-900 rounded-3xl p-6 space-y-5 text-right">
+            <h3 className="font-sans font-black text-sm text-indigo-700 dark:text-indigo-400 flex items-center gap-2">
+              <Laptop className="h-4.5 w-4.5" />
+              <span>{isAr ? "دليل مصوّر خطوة بخطوة: تنزيل الكود والرفع على Netlify و Google Drive" : "Step-by-Step Visualization: Code Download & Publishing"}</span>
+            </h3>
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+              
+              {/* Step 1 Visual */}
+              <div className="bg-white dark:bg-gray-901 border border-gray-150 dark:border-gray-800 p-4 rounded-2xl space-y-3 relative overflow-hidden">
+                <span className="absolute top-2 left-2 font-mono text-xs font-black text-indigo-200 dark:text-indigo-800">STEP 1</span>
+                <span className="p-1 px-2.5 bg-indigo-50 dark:bg-indigo-950 text-[10px] font-sans font-bold text-indigo-600 rounded-lg inline-block">
+                  {isAr ? "1. تصدير ملف الـ ZIP" : "1. Export ZIP"}
+                </span>
+                <p className="text-[11px] text-gray-500 font-sans leading-relaxed">
+                  {isAr 
+                    ? "انظر إلى أعلى يسار الشاشة (في شريط إعدادات استوديو جوجل). اضغط على زر التروس ⚙️ أو اضغط على القائمة المنسدلة للخيارات واختر:"
+                    : "Look at the top-right toolbar of Google AI Studio platform, press 'Export to ZIP' or Github option."}
+                </p>
+                {/* Simulated Google AI Studio Menu Option */}
+                <div className="p-2 border border-dashed border-gray-200 dark:border-gray-800 rounded-xl bg-gray-50 dark:bg-gray-950 font-sans text-[10px] space-y-1.5 text-left" style={{ direction: "ltr" }}>
+                  <div className="font-bold text-gray-400 text-[8px] uppercase tracking-wider">AI Studio Build Menu</div>
+                  <div className="flex justify-between items-center text-gray-700 dark:text-gray-300">
+                    <span>Export Codebase</span>
+                    <span className="text-[8px] bg-emerald-500 text-white px-1 rounded font-bold">READY</span>
+                  </div>
+                  <div className="p-1 bg-white dark:bg-gray-901 rounded text-[9.5px] border border-gray-150 dark:border-gray-800 font-bold text-indigo-600 dark:text-indigo-400 text-center select-none cursor-pointer">
+                    📥 Download &quot;smart-bookmark-email-manager.zip&quot;
+                  </div>
+                </div>
+              </div>
+
+              {/* Step 2 Visual */}
+              <div className="bg-white dark:bg-gray-901 border border-gray-150 dark:border-gray-800 p-4 rounded-2xl space-y-3 relative overflow-hidden">
+                <span className="absolute top-2 left-2 font-mono text-xs font-black text-indigo-200 dark:text-indigo-800">STEP 2</span>
+                <span className="p-1 px-2.5 bg-emerald-50 dark:bg-emerald-950 text-[10px] font-sans font-bold text-emerald-600 rounded-lg inline-block">
+                  {isAr ? "2. الرفع على Netlify Drop" : "2. Drop on Netlify"}
+                </span>
+                <p className="text-[11px] text-gray-500 font-sans leading-relaxed">
+                  {isAr 
+                    ? "الآن قم بفك الضغط عن الملف في كمبيوترك. ثم توجه للموقع المجاني الأسهل في العالم Netlify Drop عبر الرابط بالأسفل ثم اسحب مجلد المشروع إليه مباشرة!"
+                    : "Extract download archive, navigate to Netlify Drop service and drag project directory structure."}
+                </p>
+                <div className="p-2 border border-dashed border-gray-200 dark:border-gray-800 rounded-xl bg-gray-50 dark:bg-gray-950 flex flex-col items-center justify-center py-3">
+                  <Globe className="h-6 w-6 text-emerald-500 animate-bounce mb-1" />
+                  <a 
+                    href="https://netlify.com/drop" 
+                    target="_blank" 
+                    rel="noopener noreferrer"
+                    className="text-[10px] text-indigo-600 hover:underline font-bold"
+                  >
+                    netlify.com/drop ↗
+                  </a>
+                </div>
+              </div>
+
+              {/* Step 3 Visual */}
+              <div className="bg-white dark:bg-gray-901 border border-gray-150 dark:border-gray-800 p-4 rounded-2xl space-y-3 relative overflow-hidden">
+                <span className="absolute top-2 left-2 font-mono text-xs font-black text-indigo-200 dark:text-indigo-800">STEP 3</span>
+                <span className="p-1 px-2.5 bg-pink-50 dark:bg-pink-950 text-[10px] font-sans font-bold text-pink-650 rounded-lg inline-block">
+                  {isAr ? "3. التخزين المضمون في Drive" : "3. Store on Google Drive"}
+                </span>
+                <p className="text-[11px] text-gray-500 font-sans leading-relaxed">
+                  {isAr 
+                    ? "إذا رغبت في مشاركة المشروع كملف مضغوط أو حفظه كنسخة احتياطية آمنة، قم برفع نفس ملف ZIP الذي قمت بتنزيله إلى Google Drive الخاص بك لمشاركته."
+                    : "Save codebase on Google Drive folder paths and share zip link layout options directly."}
+                </p>
+                <div className="p-2 border border-dashed border-gray-200 dark:border-gray-800 rounded-xl bg-gray-50 dark:bg-gray-950 flex flex-col items-center justify-center py-3">
+                  <Cloud className="h-6 w-6 text-indigo-555 text-indigo-500 mb-1" />
+                  <a 
+                    href="https://drive.google.com" 
+                    target="_blank" 
+                    rel="noopener noreferrer"
+                    className="text-[10px] text-indigo-600 hover:underline font-bold"
+                  >
+                    drive.google.com ↗
+                  </a>
+                </div>
+              </div>
+
+            </div>
+          </div>
+
+          {/* Special Section: Mobil Deployment Guide - No dist folder needed on mobile! */}
+          <div className="p-5 sm:p-6 bg-gradient-to-r from-emerald-500/5 via-indigo-500/5 to-transparent border border-emerald-500/20 rounded-3xl space-y-4 text-right">
+            <div className="flex items-center gap-2 text-emerald-600 dark:text-emerald-400">
+              <span className="p-1 px-2.5 bg-emerald-100 dark:bg-emerald-950/80 rounded-lg text-[9px] font-mono font-black animate-pulse">MOBILE HERO SOLUTION</span>
+              <h3 className="font-sans font-black text-sm">{isAr ? "📱 دليل أصحاب الهواتف المحمولة: كيف تنشر موقعك مجاناً بدون الحاجة لمجلد 'dist'؟" : "Mobile Phone Publishing Option"}</h3>
+            </div>
+
+            <p className="text-xs text-gray-550 dark:text-gray-400 font-sans leading-relaxed">
+              {isAr 
+                ? "إذا كنت تعمل من هاتفك المحمول، فمن الطبيعي والأكيد ألا تجد مجلد باسم 'dist'! مجلد 'dist' لا يظهر إلا بعد عمل لعملية البناء والكومبايل التقني للمشروع عبر جهاز كمبيوتر. ولكن لا تقلق، هناك طريقة عبقرية وسهلة جداً توفرها سيرفرات Netlify و Vercel لتبني لك المجلد تلقائياً على خوادمها الخاصة مجاناً وبدون أي تلمس من هاتفك!" 
+                : "Working entirely from your mobile interface? You don't need to compile or run npm commands manually. Cloud servers will automatically build and distribute standard React bundles when triggered."}
+            </p>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 font-sans text-xs">
+              
+              <div className="p-4 bg-white dark:bg-gray-901 border border-gray-150 dark:border-gray-800 rounded-2xl space-y-2">
+                <span className="font-bold text-gray-900 dark:text-white block">🌐 {isAr ? "الطريقة الأسهل دائماً (GitHub + Netlify)" : "GitHub Sync Method"}</span>
+                <p className="text-[11px] text-gray-500 dark:text-gray-400 leading-relaxed">
+                  {isAr 
+                    ? "1. حمل الكود كملف ZIP من قائمة استوديو جوجل للتطوير.\n2. افتح موقع github.com من هاتفك وارفع الكود هناك مجاناً.\n3. سجل حساب مجاني في Netlify واربطه بحساب GitHub، واختر مشروعك وسيقوم Netlify ببناء الكود وتوليد مجلد 'dist' تلقائياً بدلاً منك ثانية بثانية ويعطيك رابطاً مجانياً مدى الحياة!"
+                    : "Connect Netlify to your personal GitHub repository, and let Vercel handle production generation directly."}
+                </p>
+              </div>
+
+              <div className="p-4 bg-white dark:bg-gray-901 border border-gray-150 dark:border-gray-800 rounded-2xl space-y-2">
+                <span className="font-bold text-gray-900 dark:text-white block">📂 {isAr ? "طريقة الـ ZIP المباشر على Netlify Drop" : "Direct ZIP Upload Method"}</span>
+                <p className="text-[11px] text-gray-500 dark:text-gray-400 leading-relaxed">
+                  {isAr 
+                    ? "إذا رغبت في استخدام Netlify Drop دون GitHub، يمكنك تنزيل ملف الـ ZIP للمشروع من هاتفك، ومن ثم فك الضغط عنه من خلال أي مدير ملفات على هاتفك (مثل Files للـ iPhone أو Files Manager للأندرويد)، ثم ترفع مجلد الكود كاملاً ليعمل البناء في ثانية واحدة!"
+                    : "Utilize zip files uncompressed inside mobile file viewer directories for direct drops."}
+                </p>
+              </div>
+
             </div>
           </div>
 

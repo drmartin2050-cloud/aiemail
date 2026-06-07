@@ -27,6 +27,7 @@ import { PromptsManager } from "./components/prompts/PromptsManager";
 import { NetworkTelemetry } from "./pages/NetworkTelemetry";
 import { EmailsManagerPage } from "./pages/EmailsManagerPage";
 import { DeploymentAndLanding } from "./pages/DeploymentAndLanding";
+import { RegisterBookmarkPage } from "./pages/RegisterBookmarkPage";
 
 // Cards
 import { BookmarkCard } from "./components/bookmarks/BookmarkCard";
@@ -542,6 +543,15 @@ function WorkspaceApp() {
                 {/* 8. Deployment Platforms Guides & Complete SaaS Product Landing */}
                 {activeSection === "deployment" && (
                   <DeploymentAndLanding />
+                )}
+
+                {/* 9. Dedicated Bookmarks Link Registration Page */}
+                {activeSection === "register_bookmark" && (
+                  <RegisterBookmarkPage
+                    folders={folders}
+                    onSaveBookmark={saveBookmark}
+                    onNavigateToSection={setActiveSection}
+                  />
                 )}
               </>
             )}

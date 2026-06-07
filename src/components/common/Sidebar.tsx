@@ -8,7 +8,8 @@ import { Folder, Tag, CategoryType } from "../../types";
 import { useLanguage } from "../../contexts/LanguageContext";
 import { 
   FolderIcon, FolderPlus, Tag as TagIcon, Plus, Star, AlertTriangle, 
-  Trash2, BarChart3, Settings as SettingsIcon, LayoutDashboard, ShieldX, CheckSquare, Network, Zap
+  Trash2, BarChart3, Settings as SettingsIcon, LayoutDashboard, ShieldX, CheckSquare, Network, Zap,
+  Link2, Mail
 } from "lucide-react";
 
 interface SidebarProps {
@@ -118,6 +119,32 @@ export function Sidebar({
           >
             <LayoutDashboard className="h-4.5 w-4.5" />
             <span>{t("dashboard")}</span>
+          </button>
+
+          <button
+            id="sidebar_btn_register_bookmark"
+            onClick={() => handleSectionClick("register_bookmark")}
+            className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs font-sans font-black transition cursor-pointer select-none ${
+              activeSection === "register_bookmark"
+                ? "bg-indigo-600 text-white shadow-md shadow-indigo-600/15"
+                : "text-indigo-600 dark:text-indigo-400 bg-indigo-50/50 dark:bg-indigo-950/20 hover:bg-indigo-100/40 border border-indigo-100/50 dark:border-indigo-950/30"
+            }`}
+          >
+            <Link2 className="h-4 w-4 text-indigo-500 shrink-0" />
+            <span>{language === "ar" ? "سجل رابط جديد 📥" : "Register Link 📥"}</span>
+          </button>
+
+          <button
+            id="sidebar_btn_emails_manager"
+            onClick={() => handleSectionClick("emails")}
+            className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs font-sans font-black transition cursor-pointer select-none ${
+              activeSection === "emails"
+                ? "bg-emerald-600 text-white shadow-md shadow-emerald-500/15"
+                : "text-emerald-600 dark:text-emerald-450 bg-emerald-50/50 dark:bg-emerald-950/20 hover:bg-emerald-100/40 border border-emerald-100/50 dark:border-emerald-950/30"
+            }`}
+          >
+            <Mail className="h-4 w-4 text-emerald-500 shrink-0" />
+            <span>{language === "ar" ? "الإيميلات وحسابات الخدمة 📧" : "Service Emails & SSO 📧"}</span>
           </button>
 
           <button
