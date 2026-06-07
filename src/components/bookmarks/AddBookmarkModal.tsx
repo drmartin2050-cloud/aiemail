@@ -8,6 +8,7 @@ import { Bookmark, CategoryType, Folder } from "../../types";
 import { useLanguage } from "../../contexts/LanguageContext";
 import { AIService } from "../../services/api";
 import { Sparkles, Loader2, Save, X } from "lucide-react";
+import { BookmarkCard } from "./BookmarkCard";
 
 interface AddBookmarkModalProps {
   isOpen: boolean;
@@ -29,6 +30,7 @@ export function AddBookmarkModal({ isOpen, onClose, onSave, editingBookmark, fol
   const [loadingAi, setLoadingAi] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
+  const [lastAutofetchedUrl, setLastAutofetchedUrl] = useState("");
 
   useEffect(() => {
     if (editingBookmark) {
@@ -73,6 +75,16 @@ export function AddBookmarkModal({ isOpen, onClose, onSave, editingBookmark, fol
       setLoadingAi(false);
     }
   };
+
+  useEffect(() => {
+    if (!editingBookmark && url && url.startsWith("http") && url.includes(".") && url.length > 10 && url !== lastAutofetchedUrl && !loadingAi && !title) {
+      const handler = setTimeout(() => {
+        setLastAutofetchedUrl(url);
+        handleAiAutoFill();
+      }, 1500);
+      return () => clearTimeout(handler);
+    }
+  }, [url, editingBookmark, lastAutofetchedUrl, loadingAi, title]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -263,6 +275,33 @@ export function AddBookmarkModal({ isOpen, onClose, onSave, editingBookmark, fol
               checked={favorite}
               onChange={(e) => setFavorite(e.target.checked)}
               className="h-5 w-5 text-indigo-600 rounded focus:ring-indigo-500 border-gray-300 dark:border-gray-700"
+            />
+          </div>
+
+          {/* Live Preview Card */}
+          <div className="space-y-2.5 pt-4 border-t border-gray-100 dark:border-gray-800" id="form_group_preview">
+            <span className="text-xs font-bold text-gray-700 dark:text-gray-300 uppercase tracking-wider block">
+              {language === "ar" ? "المعاينة المباشرة للبطاقة 🎯" : "Live Card Preview 🎯"}
+            </span>
+            <BookmarkCard
+              bookmark={{
+                id: "preview_modal",
+                url: url,
+                title: title || (language === "ar" ? "عنوان الرابط المباشر" : "Live Link Title"),
+                description: description || (language === "ar" ? "سيتم توليد الوصف أو المعاينة بالذكاء الاصطناعي..." : "Description or preview will be extracted by AI..."),
+                category: category,
+                tags: tagsInput ? tagsInput.split(",").map(t => t.trim()).filter(Boolean) : [],
+                favorite: favorite,
+                isBroken: false,
+                folderId: folderId || undefined,
+                faviconUrl: url ? `https://www.google.com/s2/favicons?domain=${url.replace(/^(https?:\/\/)?(www\.)?/, "").split("/")[0]}&sz=128` : undefined,
+                userId: "preview_user",
+                createdAt: new Date().toISOString(),
+                updatedAt: new Date().toISOString()
+              }}
+              folders={folders}
+              isPreview={true}
+              isLoadingPreview={loadingAi}
             />
           </div>
 

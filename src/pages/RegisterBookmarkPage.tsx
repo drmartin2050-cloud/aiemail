@@ -3,10 +3,11 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import { Bookmark, CategoryType, Folder } from "../types";
 import { useLanguage } from "../contexts/LanguageContext";
 import { AIService } from "../services/api";
+import { BookmarkCard } from "../components/bookmarks/BookmarkCard";
 import { 
   Sparkles, Loader2, Save, Link2, FolderPlus, Tags, Heart, 
   HelpCircle, ExternalLink, ShieldCheck, Cpu, Globe, Rocket, CheckCircle2,
@@ -41,6 +42,7 @@ export function RegisterBookmarkPage({
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
   const [successMsg, setSuccessMsg] = useState("");
+  const [lastAutofetchedUrl, setLastAutofetchedUrl] = useState("");
 
   const bookmarkFolders = folders.filter(f => f.type === "bookmark" || f.type === "all");
 
@@ -75,6 +77,16 @@ export function RegisterBookmarkPage({
       setLoadingAi(false);
     }
   };
+
+  useEffect(() => {
+    if (url && url.startsWith("http") && url.includes(".") && url.length > 10 && url !== lastAutofetchedUrl && !loadingAi && !title) {
+      const handler = setTimeout(() => {
+        setLastAutofetchedUrl(url);
+        handleAiAutoFill();
+      }, 1500);
+      return () => clearTimeout(handler);
+    }
+  }, [url, lastAutofetchedUrl, loadingAi, title]);
 
   const handleDirectPresetClick = (presetTitle: string, presetUrl: string, presetCat: CategoryType) => {
     setUrl(presetUrl);
@@ -278,7 +290,7 @@ export function RegisterBookmarkPage({
                   placeholder={isAr ? "مثال: تصميم, مجاني, ذكاء_اصطناعي" : "e.g. design, free, design_tools"}
                   value={tagsInput}
                   onChange={(e) => setTagsInput(e.target.value)}
-                  className="w-full px-3.5 py-2.5 bg-gray-50 dark:bg-gray-950 border border-gray-150 dark:border-gray-800 text-gray-900 dark:text-white rounded-xl text-xs font-sans focus:outline-none focus:ring-1 focus:ring-indigo-500"
+                  className="w-full px-3.5 py-2.5 bg-gray-50 dark:bg-gray-950 border border-gray-150 dark:border-gray-800 text-gray-905 dark:text-white rounded-xl text-xs font-sans focus:outline-none focus:ring-1 focus:ring-indigo-500"
                 />
               </div>
             </div>
@@ -294,6 +306,33 @@ export function RegisterBookmarkPage({
                 onChange={(e) => setDescription(e.target.value)}
                 rows={3}
                 className="w-full px-3.5 py-2.5 bg-gray-50 dark:bg-gray-950 border border-gray-150 dark:border-gray-800 text-gray-900 dark:text-white rounded-xl text-xs font-sans focus:outline-none"
+              />
+            </div>
+
+            {/* Live Preview Card */}
+            <div className="space-y-2.5 pt-4 border-t border-gray-100 dark:border-gray-800">
+              <span className="block text-xs font-sans font-black text-gray-700 dark:text-gray-300">
+                {isAr ? "المعاينة الحية للبطاقة قبل الحفظ 🎯" : "Live Visual Card Preview 🎯"}
+              </span>
+              <BookmarkCard
+                bookmark={{
+                  id: "preview_page",
+                  url: url,
+                  title: title || (isAr ? "عنوان الرابط المباشر" : "Live Link Title"),
+                  description: description || (isAr ? "سيتم توليد الوصف بمجرد إدخال الرابط بالذكاء الاصطناعي..." : "Description will be parsed via Gemini AI automatically..."),
+                  category: category,
+                  tags: tagsInput ? tagsInput.split(",").map(t => t.trim()).filter(Boolean) : [],
+                  favorite: favorite,
+                  isBroken: false,
+                  folderId: folderId || undefined,
+                  faviconUrl: url ? `https://www.google.com/s2/favicons?domain=${url.replace(/^(https?:\/\/)?(www\.)?/, "").split("/")[0]}&sz=128` : undefined,
+                  userId: "preview_user",
+                  createdAt: new Date().toISOString(),
+                  updatedAt: new Date().toISOString()
+                }}
+                folders={folders}
+                isPreview={true}
+                isLoadingPreview={loadingAi}
               />
             </div>
 

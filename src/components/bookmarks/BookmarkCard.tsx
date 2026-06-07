@@ -10,15 +10,27 @@ import { ExternalLink, Star, Edit, Trash2, AlertTriangle, BookOpen, Layers, Fold
 
 interface BookmarkCardProps {
   bookmark: Bookmark;
-  onEdit: (b: Bookmark) => void;
-  onDelete: (id: string) => void;
-  onToggleFavorite: (b: Bookmark) => void;
+  onEdit?: (b: Bookmark) => void;
+  onDelete?: (id: string) => void;
+  onToggleFavorite?: (b: Bookmark) => void;
   folders?: Folder[];
   onMoveToFolder?: (itemId: string, itemType: "bookmark" | "email", folderId: string | null) => void;
   onSmartFix?: (bookmark: Bookmark) => void;
+  isPreview?: boolean;
+  isLoadingPreview?: boolean;
 }
 
-export function BookmarkCard({ bookmark, onEdit, onDelete, onToggleFavorite, folders, onMoveToFolder, onSmartFix }: BookmarkCardProps) {
+export function BookmarkCard({ 
+  bookmark, 
+  onEdit, 
+  onDelete, 
+  onToggleFavorite, 
+  folders, 
+  onMoveToFolder, 
+  onSmartFix,
+  isPreview = false,
+  isLoadingPreview = false
+}: BookmarkCardProps) {
   const { t, language } = useLanguage();
 
   const formattedDate = bookmark.createdAt
@@ -29,18 +41,61 @@ export function BookmarkCard({ bookmark, onEdit, onDelete, onToggleFavorite, fol
     ? folders.find(f => f.id === bookmark.folderId)
     : null;
 
+  if (isLoadingPreview) {
+    return (
+      <div 
+        id="bookmark_card_preview_loading"
+        className="bg-white dark:bg-gray-900 border-2 border-dashed border-indigo-300 dark:border-indigo-805 rounded-2xl p-6 shadow-sm flex flex-col justify-between h-44 animate-pulse relative"
+      >
+        <div className="absolute top-2.5 right-3.5 bg-indigo-50 dark:bg-indigo-950 px-2 py-0.5 rounded-full flex items-center gap-1">
+          <Sparkles className="h-3 w-3 text-indigo-550 animate-spin" />
+          <span className="text-[9px] font-sans font-extrabold text-indigo-650 dark:text-indigo-400">
+            {language === "ar" ? "جاري الاستخلاص الذكي..." : "AI Autoextracting..."}
+          </span>
+        </div>
+
+        <div className="space-y-3">
+          <div className="flex items-center gap-3">
+            <div className="h-9 w-9 bg-gray-100 dark:bg-gray-800 rounded-xl shrink-0" />
+            <div className="space-y-1.5 flex-1">
+              <div className="h-3.5 bg-gray-200 dark:bg-gray-800 rounded-md w-2/3" />
+              <div className="h-2.5 bg-gray-150 dark:bg-gray-800/80 rounded-md w-1/2" />
+            </div>
+          </div>
+          <div className="space-y-2 mt-2">
+            <div className="h-2.5 bg-gray-100 dark:bg-gray-800 rounded-md w-full" />
+            <div className="h-2.5 bg-gray-100 dark:bg-gray-800 rounded-md w-5/6" />
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div
-      id={`bookmark_card_${bookmark.id}`}
-      draggable="true"
+      id={isPreview ? "bookmark_card_preview" : `bookmark_card_${bookmark.id}`}
+      draggable={!isPreview ? "true" : "false"}
       onDragStart={(e) => {
+        if (isPreview) return;
         e.dataTransfer.setData("text/plain", JSON.stringify({ id: bookmark.id, type: "bookmark" }));
         e.dataTransfer.effectAllowed = "move";
       }}
-      className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 rounded-2xl p-5 shadow-sm hover:shadow-md hover:border-gray-300 dark:hover:border-gray-700 transition flex flex-col justify-between overflow-hidden relative cursor-grab active:cursor-grabbing"
+      className={`bg-white dark:bg-gray-900 border rounded-2xl p-5 shadow-sm transition flex flex-col justify-between overflow-hidden relative ${
+        isPreview 
+          ? "border-indigo-450 dark:border-indigo-800 ring-2 ring-indigo-500/10" 
+          : "border-gray-200 dark:border-gray-800 hover:shadow-md hover:border-gray-300 dark:hover:border-gray-700 cursor-grab active:cursor-grabbing"
+      }`}
     >
+      {/* Live AI Preview Badge */}
+      {isPreview && (
+        <div className="absolute top-2.5 right-3.5 bg-indigo-500 text-white px-2 py-0.5 rounded-full flex items-center gap-1 shadow-sm text-[9px] font-sans font-black tracking-wider uppercase">
+          <Sparkles className="h-2.5 w-2.5 fill-white text-white animate-pulse" />
+          <span>{language === "ar" ? "معاينة حية 🎉" : "AI Preview 🎉"}</span>
+        </div>
+      )}
+
       {/* Broken Website Warning Banner */}
-      {bookmark.isBroken && (
+      {!isPreview && bookmark.isBroken && (
         <div className="bg-rose-50 dark:bg-rose-950/20 border-b border-rose-100 dark:border-rose-900/40 px-5 py-2.5 -mx-5 -mt-5 mb-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-rose-700 dark:text-rose-455 text-xs font-sans font-semibold" id={`bookmark_banner_dead_${bookmark.id}`}>
           <div className="flex items-center gap-2">
             <AlertTriangle className="h-4 w-4 shrink-0 text-rose-500" />
@@ -65,8 +120,8 @@ export function BookmarkCard({ bookmark, onEdit, onDelete, onToggleFavorite, fol
 
       {/* Meta & Info */}
       <div>
-        <div className="flex items-start justify-between gap-3 mb-3" id={`bookmark_card_header_${bookmark.id}`}>
-          <div className="flex items-center gap-3 min-w-0" id={`bookmark_card_meta_${bookmark.id}`}>
+        <div className="flex items-start justify-between gap-3 mb-3" id={isPreview ? "bookmark_card_preview_header" : `bookmark_card_header_${bookmark.id}`}>
+          <div className="flex items-center gap-3 min-w-0" id={isPreview ? "bookmark_card_preview_meta" : `bookmark_card_meta_${bookmark.id}`}>
             {bookmark.faviconUrl ? (
               <img
                 src={bookmark.faviconUrl}
@@ -84,42 +139,45 @@ export function BookmarkCard({ bookmark, onEdit, onDelete, onToggleFavorite, fol
             )}
 
             <div className="min-w-0">
-              <h4 className="font-sans font-bold text-gray-950 dark:text-white text-sm truncate tracking-tight mb-0.5" id={`bookmark_title_${bookmark.id}`}>
+              <h4 className="font-sans font-bold text-gray-950 dark:text-white text-sm truncate tracking-tight mb-0.5" id={isPreview ? "bookmark_preview_title" : `bookmark_title_${bookmark.id}`}>
                 {bookmark.title || t("noFolder").substring(3)}
               </h4>
               
               <a
-                id={`bookmark_link_${bookmark.id}`}
-                href={bookmark.url}
+                id={isPreview ? "bookmark_preview_link" : `bookmark_link_${bookmark.id}`}
+                href={bookmark.url || "#"}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="text-xs font-mono text-gray-400 hover:text-indigo-600 dark:hover:text-indigo-400 hover:underline flex items-center gap-1 mt-0.5"
+                onClick={(e) => isPreview && e.preventDefault()}
+                className="text-xs font-mono text-gray-450 hover:text-indigo-600 dark:hover:text-indigo-400 hover:underline flex items-center gap-1 mt-0.5"
               >
-                <span className="truncate max-w-[150px]">{bookmark.url}</span>
+                <span className="truncate max-w-[150px]">{bookmark.url || "example.com"}</span>
                 <ExternalLink className="h-3 w-3 shrink-0" />
               </a>
             </div>
           </div>
 
-          <button
-            id={`btn_toggle_favorite_bookmark_${bookmark.id}`}
-            onClick={() => onToggleFavorite(bookmark)}
-            className={`p-1.5 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-800 transition cursor-pointer shrink-0 ${bookmark.favorite ? "text-amber-500 fill-amber-500" : "text-gray-400"}`}
-          >
-            <Star className="h-4.5 w-4.5" />
-          </button>
+          {!isPreview && onToggleFavorite && (
+            <button
+              id={`btn_toggle_favorite_bookmark_${bookmark.id}`}
+              onClick={() => onToggleFavorite(bookmark)}
+              className={`p-1.5 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-800 transition cursor-pointer shrink-0 ${bookmark.favorite ? "text-amber-500 fill-amber-500" : "text-gray-400"}`}
+            >
+              <Star className="h-4.5 w-4.5" />
+            </button>
+          )}
         </div>
 
         {/* Description */}
         {bookmark.description && (
-          <p className="text-gray-650 dark:text-gray-350 text-xs font-sans leading-relaxed my-2 line-clamp-2" id={`bookmark_desc_${bookmark.id}`}>
+          <p className="text-gray-650 dark:text-gray-350 text-xs font-sans leading-relaxed my-2 line-clamp-2" id={isPreview ? "bookmark_preview_desc" : `bookmark_desc_${bookmark.id}`}>
             {bookmark.description}
           </p>
         )}
 
         {/* Tags mapping */}
         {bookmark.tags && bookmark.tags.length > 0 && (
-          <div className="flex flex-wrap gap-1.5 pt-1.5 pb-2" id={`bookmark_tags_row_${bookmark.id}`}>
+          <div className="flex flex-wrap gap-1.5 pt-1.5 pb-2" id={isPreview ? "bookmark_preview_tags_row" : `bookmark_tags_row_${bookmark.id}`}>
             {bookmark.tags.map((tag) => (
               <span
                 key={tag}
@@ -133,11 +191,11 @@ export function BookmarkCard({ bookmark, onEdit, onDelete, onToggleFavorite, fol
       </div>
 
       {/* Footer controls */}
-      <div className="space-y-3.5 pt-3 border-t border-gray-100 dark:border-gray-800 mt-2" id={`bookmark_card_footer_${bookmark.id}`}>
-        <div className="flex items-center justify-between gap-1" id={`bookmark_card_pills_row_${bookmark.id}`}>
+      <div className="space-y-3.5 pt-3 border-t border-gray-100 dark:border-gray-800 mt-2" id={isPreview ? "bookmark_preview_footer" : `bookmark_card_footer_${bookmark.id}`}>
+        <div className="flex items-center justify-between gap-1" id={isPreview ? "bookmark_preview_pills_row" : `bookmark_card_pills_row_${bookmark.id}`}>
           {/* Format date tag */}
           <span className="text-[10px] font-mono text-gray-450 dark:text-gray-500 translate-y-0.5">
-            {formattedDate || ""}
+            {isPreview ? (language === "ar" ? "تاريخ اليوم" : "Today") : (formattedDate || "")}
           </span>
 
           <div className="flex items-center gap-1.5 flex-wrap">
@@ -156,57 +214,63 @@ export function BookmarkCard({ bookmark, onEdit, onDelete, onToggleFavorite, fol
           </div>
         </div>
 
-        {/* Action button strip */}
-        <div className="flex items-center justify-end gap-1.5" id={`bookmark_card_actions_${bookmark.id}`}>
-          {/* Folders Action Native Overlay */}
-          <div className="relative group/folder" id={`bookmark_folder_sel_wrap_${bookmark.id}`}>
-            <button
-              id={`btn_folder_select_${bookmark.id}`}
-              type="button"
-              className="p-1.5 rounded-lg border border-gray-100 dark:border-gray-805 text-gray-500 hover:text-indigo-600 dark:hover:text-indigo-400 hover:bg-gray-50 dark:hover:bg-gray-800 transition cursor-pointer flex items-center justify-center"
-              title={language === "ar" ? "نقل إلى ملف" : "Move to folder"}
-            >
-              <FolderPlus className="h-3.5 w-3.5" />
-            </button>
-            <select
-              id={`folder_select_native_${bookmark.id}`}
-              value={bookmark.folderId || ""}
-              onChange={(e) => {
-                const val = e.target.value;
-                if (onMoveToFolder) {
-                  onMoveToFolder(bookmark.id, "bookmark", val || null);
-                }
-              }}
-              className="absolute inset-0 opacity-0 cursor-pointer w-full h-full"
-            >
-              <option value="" className="text-gray-900 bg-white dark:bg-gray-900">{t("noFolder")}</option>
-              {folders
-                ?.filter((f) => f.type === "bookmark" || f.type === "all")
-                .map((f) => (
-                  <option key={f.id} value={f.id} className="text-gray-900 bg-white dark:bg-gray-900">
-                    {f.name}
-                  </option>
-                ))}
-            </select>
-          </div>
+        {/* Action button strip (only if not preview) */}
+        {!isPreview && (
+          <div className="flex items-center justify-end gap-1.5" id={`bookmark_card_actions_${bookmark.id}`}>
+            {/* Folders Action Native Overlay */}
+            <div className="relative group/folder" id={`bookmark_folder_sel_wrap_${bookmark.id}`}>
+              <button
+                id={`btn_folder_select_${bookmark.id}`}
+                type="button"
+                className="p-1.5 rounded-lg border border-gray-100 dark:border-gray-805 text-gray-500 hover:text-indigo-600 dark:hover:text-indigo-400 hover:bg-gray-50 dark:hover:bg-gray-800 transition cursor-pointer flex items-center justify-center"
+                title={language === "ar" ? "نقل إلى ملف" : "Move to folder"}
+              >
+                <FolderPlus className="h-3.5 w-3.5" />
+              </button>
+              <select
+                id={`folder_select_native_${bookmark.id}`}
+                value={bookmark.folderId || ""}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  if (onMoveToFolder) {
+                    onMoveToFolder(bookmark.id, "bookmark", val || null);
+                  }
+                }}
+                className="absolute inset-0 opacity-0 cursor-pointer w-full h-full"
+              >
+                <option value="" className="text-gray-900 bg-white dark:bg-gray-900">{t("noFolder")}</option>
+                {folders
+                  ?.filter((f) => f.type === "bookmark" || f.type === "all")
+                  .map((f) => (
+                    <option key={f.id} value={f.id} className="text-gray-900 bg-white dark:bg-gray-900">
+                      {f.name}
+                    </option>
+                  ))}
+              </select>
+            </div>
 
-          <button
-            id={`btn_edit_bookmark_${bookmark.id}`}
-            onClick={() => onEdit(bookmark)}
-            className="p-1.5 rounded-lg border border-gray-100 dark:border-gray-805 text-gray-450 hover:text-indigo-600 dark:hover:text-indigo-400 hover:bg-gray-50 dark:hover:bg-gray-800 transition cursor-pointer"
-            title={t("edit")}
-          >
-            <Edit className="h-3.5 w-3.5" />
-          </button>
-          <button
-            id={`btn_delete_bookmark_${bookmark.id}`}
-            onClick={() => onDelete(bookmark.id)}
-            className="p-1.5 rounded-lg border border-gray-100 dark:border-gray-805 text-gray-450 hover:text-rose-600 dark:hover:text-rose-455 hover:bg-gray-50 dark:hover:bg-gray-800 transition cursor-pointer"
-            title={t("delete")}
-          >
-            <Trash2 className="h-3.5 w-3.5" />
-          </button>
-        </div>
+            {onEdit && (
+              <button
+                id={`btn_edit_bookmark_${bookmark.id}`}
+                onClick={() => onEdit(bookmark)}
+                className="p-1.5 rounded-lg border border-gray-100 dark:border-gray-805 text-gray-450 hover:text-indigo-600 dark:hover:text-indigo-400 hover:bg-gray-50 dark:hover:bg-gray-800 transition cursor-pointer"
+                title={t("edit")}
+              >
+                <Edit className="h-3.5 w-3.5" />
+              </button>
+            )}
+            {onDelete && (
+              <button
+                id={`btn_delete_bookmark_${bookmark.id}`}
+                onClick={() => onDelete(bookmark.id)}
+                className="p-1.5 rounded-lg border border-gray-100 dark:border-gray-805 text-gray-450 hover:text-rose-600 dark:hover:text-rose-455 hover:bg-gray-50 dark:hover:bg-gray-800 transition cursor-pointer"
+                title={t("delete")}
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
+        )}
       </div>
     </div>
   );
