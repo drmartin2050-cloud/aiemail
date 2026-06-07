@@ -8,7 +8,7 @@ import { Folder, Tag, CategoryType } from "../../types";
 import { useLanguage } from "../../contexts/LanguageContext";
 import { 
   FolderIcon, FolderPlus, Tag as TagIcon, Plus, Star, AlertTriangle, 
-  Trash2, BarChart3, Settings as SettingsIcon, LayoutDashboard, ShieldX, CheckSquare
+  Trash2, BarChart3, Settings as SettingsIcon, LayoutDashboard, ShieldX, CheckSquare, Network, Zap
 } from "lucide-react";
 
 interface SidebarProps {
@@ -157,6 +157,32 @@ export function Sidebar({
           >
             <Star className="h-4.5 w-4.5 text-indigo-500 fill-indigo-550/20" />
             <span>{language === "ar" ? "بنك وقوالب البرومبات" : "AI Prompts Hub"}</span>
+          </button>
+
+          <button
+            id="sidebar_btn_network"
+            onClick={() => handleSectionClick("network")}
+            className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs font-sans font-bold transition cursor-pointer select-none ${
+              activeSection === "network"
+                ? "bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-400 border border-indigo-100/50 dark:border-indigo-950"
+                : "text-gray-500 dark:text-gray-400 hover:bg-gray-50 dark:hover:bg-gray-850 hover:text-gray-920"
+            }`}
+          >
+            <Network className="h-4.5 w-4.5 text-indigo-650" />
+            <span>{language === "ar" ? "مراقبة الشبكة والتخزين 📊" : "Network & Storage 📊"}</span>
+          </button>
+
+          <button
+            id="sidebar_btn_deployment"
+            onClick={() => handleSectionClick("deployment")}
+            className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs font-sans font-bold transition cursor-pointer select-none ${
+              activeSection === "deployment"
+                ? "bg-indigo-55 bg-indigo-50 dark:bg-indigo-955/20 text-indigo-700 dark:text-indigo-400 border border-indigo-100/50 dark:border-indigo-950"
+                : "text-indigo-550/90 dark:text-indigo-400/90 bg-indigo-50/20 dark:bg-indigo-950/10 hover:bg-indigo-50/50 dark:hover:bg-indigo-950/20"
+            }`}
+          >
+            <Zap className="h-4.5 w-4.5 text-amber-500 animate-pulse" />
+            <span className="font-sans font-semibold">{language === "ar" ? "النشر والترقية المجانية 🚀" : "Free Hosting & SaaS 🚀"}</span>
           </button>
 
           <button

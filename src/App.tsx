@@ -24,6 +24,9 @@ import { Analytics } from "./pages/Analytics";
 import { Settings } from "./pages/Settings";
 import { Trash } from "./pages/Trash";
 import { PromptsManager } from "./components/prompts/PromptsManager";
+import { NetworkTelemetry } from "./pages/NetworkTelemetry";
+import { EmailsManagerPage } from "./pages/EmailsManagerPage";
+import { DeploymentAndLanding } from "./pages/DeploymentAndLanding";
 
 // Cards
 import { BookmarkCard } from "./components/bookmarks/BookmarkCard";
@@ -479,45 +482,16 @@ function WorkspaceApp() {
 
                 {/* 3. Emails listing */}
                 {activeSection === "emails" && (
-                  <div className="space-y-4" id="view_emails_page">
-                    <div className="flex items-center justify-between pb-2 border-b border-gray-100 dark:border-gray-800" id="emails_page_header">
-                      <h2 className="font-sans font-bold text-lg text-gray-950 dark:text-white flex items-center gap-2">
-                        {t("emails")}
-                        <span className="text-xs font-mono font-medium bg-emerald-50 dark:bg-emerald-950 px-2.5 py-0.5 rounded-full text-emerald-600">
-                          {filteredEmails.length}
-                        </span>
-                      </h2>
-                      <button
-                        id="btn_add_email_trigger"
-                        onClick={handleAddEmailClick}
-                        className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer shadow-md shadow-indigo-600/10 transition"
-                      >
-                        <Plus className="h-4 w-4" />
-                        <span>{t("addEmail")}</span>
-                      </button>
-                    </div>
-
-                    <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5" id="emails_cards_grid">
-                      {filteredEmails.length === 0 ? (
-                        <div className="col-span-full py-16 text-center bg-white dark:bg-gray-900 border border-gray-150/40 rounded-2xl" id="empty_list_email">
-                          <p className="text-xs text-gray-400 italic">لا تتوفر اتصالات بريد مطابقة للفلاتر النشطة</p>
-                        </div>
-                      ) : (
-                        filteredEmails.map((cnt) => (
-                          <EmailCard
-                            key={cnt.id}
-                            contact={cnt}
-                            onEdit={handleEditEmailClick}
-                            onDelete={deleteEmail}
-                            onToggleFavorite={handleToggleEmailFork}
-                            onRecordTouch={registerEmailTouchPoint}
-                            folders={folders}
-                            onMoveToFolder={handleMoveToFolder}
-                          />
-                        ))
-                      )}
-                    </div>
-                  </div>
+                  <EmailsManagerPage
+                    emails={filteredEmails}
+                    folders={folders}
+                    onAddEmail={handleAddEmailClick}
+                    onEditEmail={handleEditEmailClick}
+                    onDeleteEmail={deleteEmail}
+                    onToggleEmailFavorite={handleToggleEmailFork}
+                    onRecordEmailTouch={registerEmailTouchPoint}
+                    onMoveToFolder={handleMoveToFolder}
+                  />
                 )}
 
                 {/* 4. Prompts Board */}
@@ -558,6 +532,16 @@ function WorkspaceApp() {
                     onPurgeEmail={purgeEmailPermanently}
                     onClearTrash={clearTrashBin}
                   />
+                )}
+
+                {/* 7. Network and Storage Telemetry */}
+                {activeSection === "network" && (
+                  <NetworkTelemetry />
+                )}
+
+                {/* 8. Deployment Platforms Guides & Complete SaaS Product Landing */}
+                {activeSection === "deployment" && (
+                  <DeploymentAndLanding />
                 )}
               </>
             )}

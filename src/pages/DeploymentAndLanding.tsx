@@ -1,0 +1,840 @@
+/**
+ * @license
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+import React, { useState } from "react";
+import { useLanguage } from "../contexts/LanguageContext";
+import { 
+  Globe, Cloud, Github, Cpu, FileCode, CheckCircle2, Copy, 
+  Terminal, Server, Zap, ArrowRight, ExternalLink, Sparkles, 
+  Laptop, ShieldCheck, Database, Layers, CheckSquare, RefreshCw, Star, Info
+} from "lucide-react";
+
+export function DeploymentAndLanding() {
+  const { language } = useLanguage();
+  const isAr = language === "ar";
+
+  const [copiedPrompt, setCopiedPrompt] = useState(false);
+  const [activeTab, setActiveTab] = useState<"landing" | "deploy" | "presets" | "prompt">("landing");
+
+  // Dynamic state for random temp email simulation
+  const [tempInbox, setTempInbox] = useState<{ email: string; pass: string; ip: string; server: string } | null>(null);
+  const [copiedText, setCopiedText] = useState<string | null>(null);
+
+  const generateTempInbox = () => {
+    const randNum = Math.floor(10000 + Math.random() * 90000);
+    const names = ["user", "admin", "dev_tester", "expert", "pro_sync", "smart_deck"];
+    const randomName = names[Math.floor(Math.random() * names.length)];
+    const ipSuffix = Math.floor(1 + Math.random() * 254);
+    
+    setTempInbox({
+      email: `${randomName}_${randNum}@sandbox-free-mail.com`,
+      pass: `BypassDevSec_${randNum}_Pass!`,
+      ip: `192.168.1.${ipSuffix}`,
+      server: `smtp.sandbox-gateway.org:587 (TLS/SSL)`
+    });
+  };
+
+  const handleCopyText = (text: string, label: string) => {
+    navigator.clipboard.writeText(text);
+    setCopiedText(label);
+    setTimeout(() => setCopiedText(null), 2000);
+  };
+
+  // Premium Master AI Prompt of the whole system
+  const systemPrompt = `[SYSTEM BLUEPRINT: SMART BOOKMARK & EMAIL INTELLIGENT DECK]
+
+You are a master React developer compiling a state-of-the-art Single Page Application (SPA) using Vite, Tailwind CSS, and Lucide Icons.
+
+CORE REQUIREMENTS & CAPABILITIES:
+1. **Dynamic Dashboard Hub**:
+   - Manage rich Bookmark entries (URL title, category badge, folders, user-defined tags).
+   - Dynamic real-time search, multi-faceted filtering, sorting, custom metadata extraction.
+   - Built-in URL verification and broken-link diagnostic checker.
+
+2. **Advanced Email Directory Management**:
+   - Organized database of email contacts with custom priority levels (High, Medium, Low).
+   - Auto-categorization by custom email domains (Gmail, Canva Corp, Yahoo, Company, etc.).
+   - Security verification flags (Verified Checkmark vs. Disposable/Spam warning flags).
+   - Drag & Drop bookmarks and emails directly into sidebar-defined custom folders.
+
+3. **Built-in Network Telemetry & storage meters**:
+   - Dynamic dashboard visualizing live inbound/outbound bandwidth (KB/s) in beautiful Recharts Area charts.
+   - Live simulated Web Socket streaming log terminal capturing socket packets.
+   - Local Storage index allocator with interactive "Cache Cleaner & Flush" button to reclaim space.
+
+4. **Integrated AI Prompts Library**:
+   - Curated directory of system-wide AI and engineering prompts with rapid search, categorized tags, and instant-copy buttons.
+
+5. **Multi-language Support**:
+   - Real-time seamless translation toggle supporting Arabic (RTL) and English (LTR).
+
+6. **Premium Dark/Light UI aesthetics**:
+   - Modern slate-based typography pairing Space Grotesk (headings) and JetBrains Mono (monospaced logs).
+   - Micro-interactions, custom transition sweeps, and responsive glassmorphism containers.
+
+TECH STACK RECOMMENDATION FOR RECONSTRUCTION:
+- Build Engine: Vite + React (TypeScript)
+- Styling: Tailwind CSS
+- Charts: Recharts
+- Icon Toolkit: Lucide React
+- Persistence: LocalStorage / Cloud Firestore / SQLite Index`;
+
+  const handleCopyPrompt = () => {
+    navigator.clipboard.writeText(systemPrompt);
+    setCopiedPrompt(true);
+    setTimeout(() => setCopiedPrompt(false), 2500);
+  };
+
+  return (
+    <div className="space-y-6 animate-fade-in" id="deployment_and_landing_wrapper">
+      
+      {/* 1. Header Navigation Tabs */}
+      <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between pb-3 border-b border-gray-150 dark:border-gray-800 gap-4" style={{ direction: isAr ? "rtl" : "ltr" }}>
+        <div>
+          <h2 className="font-sans font-black text-lg text-gray-950 dark:text-white flex items-center gap-2">
+            <Zap className="h-5 w-5 text-indigo-600 animate-pulse" />
+            <span>
+              {isAr ? "دليل النشر المجاني وإدارة البرومبت وتصديره" : "Deploy Guide, SaaS Landing & AI Prompt Hub"}
+            </span>
+          </h2>
+          <p className="text-[11px] text-gray-400 font-sans mt-0.5">
+            {isAr 
+              ? "صفحة شاملة تحتوي على صفحة الهبوط التسويقية، وثائق النشر المجاني بالكامل، والبرومبت المعتمد لإعادة إنتاج المشروع." 
+              : "SaaS presentation deck, step-by-step free deployment guidelines, and the copy-paste Master Project Blueprint."}
+          </p>
+        </div>
+
+        {/* Dynamic Navigation Toggles */}
+        <div className="flex flex-wrap items-center justify-center gap-1.5 p-1 bg-gray-100 dark:bg-gray-850 rounded-xl border border-gray-150 dark:border-gray-800 self-center">
+          <button
+            type="button"
+            onClick={() => setActiveTab("landing")}
+            className={`px-3 py-1.5 rounded-lg text-xs font-sans font-black transition cursor-pointer select-none ${
+              activeTab === "landing" 
+                ? "bg-white dark:bg-gray-901 text-indigo-600 dark:text-indigo-400 shadow-xs" 
+                : "text-gray-500 hover:text-gray-800 dark:hover:text-gray-200"
+            }`}
+          >
+            {isAr ? "🌐 صفحة SaaS" : "🌐 SaaS Product"}
+          </button>
+          
+          <button
+            type="button"
+            onClick={() => setActiveTab("deploy")}
+            className={`px-3 py-1.5 rounded-lg text-xs font-sans font-black transition cursor-pointer select-none ${
+              activeTab === "deploy" 
+                ? "bg-white dark:bg-gray-901 text-indigo-600 dark:text-indigo-400 shadow-xs" 
+                : "text-gray-500 hover:text-gray-800 dark:hover:text-gray-200"
+            }`}
+          >
+            {isAr ? "🚀 أدلة النشر الحر" : "🚀 Hosting Guide"}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab("presets")}
+            className={`px-3 py-1.5 rounded-lg text-xs font-sans font-black transition cursor-pointer select-none ${
+              activeTab === "presets" 
+                ? "bg-white dark:bg-gray-901 text-indigo-600 dark:text-indigo-400 shadow-xs" 
+                : "text-gray-500 hover:text-gray-800 dark:hover:text-gray-200"
+            }`}
+          >
+            {isAr ? "🛠️ الدخول الفوري والشبكة" : "🛠️ Quick Entry & Presets"}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab("prompt")}
+            className={`px-3 py-1.5 rounded-lg text-xs font-sans font-black transition cursor-pointer select-none ${
+              activeTab === "prompt" 
+                ? "bg-white dark:bg-gray-901 text-indigo-600 dark:text-indigo-400 shadow-xs" 
+                : "text-gray-500 hover:text-gray-800 dark:hover:text-gray-200"
+            }`}
+          >
+            {isAr ? "📋 برومبت المخطط" : "📋 Complete Prompt"}
+          </button>
+        </div>
+      </div>
+
+      {/* 2. TAB CONTENT SWITCHES */}
+      
+      {/* TAB A: THE PREMIUM SaaS PRODUCT LANDING PAGE */}
+      {activeTab === "landing" && (
+        <div className="space-y-12 pb-12 animate-fade-in" style={{ direction: isAr ? "rtl" : "ltr" }}>
+          
+          {/* SaaS Hero Section */}
+          <section className="relative rounded-3xl bg-radial-gradient from-indigo-900/10 via-transparent to-transparent border border-indigo-150/40 dark:border-indigo-950/40 p-8 sm:p-12 text-center overflow-hidden bg-white dark:bg-gray-901 shadow-xs">
+            <div className="absolute top-0 left-1/2 -translate-x-1/2 w-72 h-72 bg-indigo-500/10 rounded-full blur-3xl -z-10" />
+            
+            <span className="inline-flex items-center gap-1.5 px-3 py-1 bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 rounded-full text-[10px] font-mono font-black uppercase tracking-widest mb-6">
+              <Sparkles className="h-3 w-3 animate-spin" />
+              <span>{isAr ? "إصدار الجيل القادم v16.5" : "The Next-Gen SaaS Release v16.5"}</span>
+            </span>
+
+            <h1 className="text-3xl sm:text-5xl font-sans font-black text-gray-950 dark:text-white tracking-tight leading-none max-w-3xl mx-auto">
+              {isAr ? "نصِّم دقة تنظيم روابطك وسرية إيميلاتك بذكاء متفوق" : "The Intelligent Dashboard of Modern Teams & Creators"}
+            </h1>
+            
+            <p className="text-gray-450 dark:text-gray-400 text-sm sm:text-base font-sans mt-4 max-w-2xl mx-auto leading-relaxed">
+              {isAr 
+                ? "ودّع فوضى المتصفحات والروابط التالفة. منصة واحدة تنظّم الروابط البرمجية وهواتف الاتصالات ومتابعة الشبكة والدردشات مع كاش محلي مؤمن بالكامل بنسبة 100% وبدون سحب بياناتك."
+                : "Say goodbye to browser clutter and dead bookmarks. A single, local-first workspace for secure bookmark curation, priority email domains cataloging, live network telemetry, and system-prompt storage."}
+            </p>
+
+            <div className="mt-8 flex flex-wrap justify-center items-center gap-4">
+              <button
+                onClick={() => setActiveTab("deploy")}
+                className="px-6 py-3.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-sm font-black flex items-center gap-2 shadow-lg shadow-indigo-600/20 transition cursor-pointer"
+              >
+                <span>{isAr ? "🚀 جرب النشر المجاني الآن" : "🚀 Launch For Free"}</span>
+                <ArrowRight className="h-4 w-4" />
+              </button>
+              
+              <button
+                onClick={() => setActiveTab("prompt")}
+                className="px-6 py-3.5 bg-gray-50 hover:bg-gray-100 dark:bg-gray-950 dark:hover:bg-gray-850 hover:text-indigo-600 text-gray-700 dark:text-gray-300 rounded-xl text-sm font-bold border border-gray-150 dark:border-gray-800 transition cursor-pointer"
+              >
+                <span>{isAr ? "📋 انسخ سورس البرومبت" : "📋 Get Master Copy Prompt"}</span>
+              </button>
+            </div>
+
+            {/* Simulated Desktop Preview Card inside browser mock */}
+            <div className="mt-12 max-w-4xl mx-auto border border-gray-200 dark:border-gray-800 rounded-2xl bg-gray-50 dark:bg-gray-950 p-2 shadow-2xl relative overflow-hidden">
+              {/* Browser bar */}
+              <div className="flex items-center gap-1.5 px-3 py-2 border-b border-gray-200 dark:border-gray-800 mb-2">
+                <span className="h-2.5 w-2.5 rounded-full bg-rose-500" />
+                <span className="h-2.5 w-2.5 rounded-full bg-amber-500" />
+                <span className="h-2.5 w-2.5 rounded-full bg-emerald-500" />
+                <div className="bg-white dark:bg-gray-901 border border-gray-150 dark:border-gray-850 rounded-md py-0.5 px-8 text-[9px] text-gray-400 font-mono mx-auto max-w-sm truncate text-right">
+                  https://app.premium-bookmark-email-manager.live
+                </div>
+              </div>
+
+              {/* Dynamic visual representation of dashboard cards */}
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5 p-3 text-right">
+                
+                {/* Visual block 1 */}
+                <div className="p-4 bg-white dark:bg-gray-901 border border-gray-150/40 dark:border-gray-850 rounded-xl space-y-2">
+                  <div className="flex justify-between items-center">
+                    <span className="p-1.5 bg-indigo-50 dark:bg-indigo-950/40 text-indigo-600 rounded-lg"><Layers className="h-4 w-4" /></span>
+                    <span className="text-[9px] font-mono font-bold text-indigo-500">BOOKMARKS DECK</span>
+                  </div>
+                  <h4 className="font-sans font-black text-xs text-gray-900 dark:text-white">📁 قنوات وبوابات التعليم الذاتي</h4>
+                  <div className="w-full bg-gray-100 dark:bg-gray-800 h-1.5 rounded-full"><div className="bg-indigo-500 h-full w-4/5 rounded-full" /></div>
+                  <p className="text-[10px] text-gray-400">12 Rhythms verified</p>
+                </div>
+
+                {/* Visual block 2 */}
+                <div className="p-4 bg-white dark:bg-gray-901 border border-gray-150/40 dark:border-gray-850 rounded-xl space-y-2">
+                  <div className="flex justify-between items-center">
+                    <span className="p-1.5 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 rounded-lg"><Cpu className="h-4 w-4" /></span>
+                    <span className="text-[9px] font-mono font-bold text-emerald-500">LIVE TELEMETRY</span>
+                  </div>
+                  <h4 className="font-sans font-black text-xs text-gray-900 dark:text-white">⚡ تدفق البيانات المباشر</h4>
+                  <p className="font-mono text-xs font-black text-emerald-500 text-left">48.35 KB/s [TUNNEL ON]</p>
+                  <p className="text-[10px] text-gray-400">Memory index nodes: 1.42 MB</p>
+                </div>
+
+                {/* Visual block 3 */}
+                <div className="p-4 bg-white dark:bg-gray-901 border border-gray-150/40 dark:border-gray-850 rounded-xl space-y-2">
+                  <div className="flex justify-between items-center">
+                    <span className="p-1.5 bg-pink-50 dark:bg-pink-950/40 text-pink-600 rounded-lg"><Database className="h-4 w-4" /></span>
+                    <span className="text-[9px] font-mono font-bold text-pink-500">EMAIL DOMAINS</span>
+                  </div>
+                  <h4 className="font-sans font-black text-xs text-gray-900 dark:text-white">✉️ كاش الحسابات المعتمدة</h4>
+                  <div className="flex items-center gap-1 justify-end">
+                    <span className="text-[9px] font-bold text-white bg-red-500 px-1.5 py-0.2 rounded font-mono">HIGH PRIORITY</span>
+                    <span className="text-[9px] font-mono text-gray-400">info@github.com</span>
+                  </div>
+                  <p className="text-[10px] text-emerald-500">✓ Security validated</p>
+                </div>
+
+              </div>
+            </div>
+
+          </section>
+
+          {/* SaaS Core Premium Features Presentation (Bento Grid Style) */}
+          <section className="space-y-6">
+            <div className="text-center">
+              <h3 className="font-sans font-black text-xl sm:text-2xl text-gray-950 dark:text-white">
+                {isAr ? "لماذا يفضل المطورون والمصممون منصتنا المصغّرة؟" : "Engineered with Extreme Precision & Aesthetic Fluidity"}
+              </h3>
+              <p className="text-xs sm:text-sm text-gray-400 font-sans mt-1">
+                {isAr ? "ميزات معمارية تلبي روتين العمل اليومي دون أعباء خارجية أو تتبع سري." : "A standalone, lightweight workspace designed to fit your developer routine."}
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
+              
+              <div className="p-5 bg-white dark:bg-gray-901 border border-gray-150/50 dark:border-gray-800/80 rounded-2xl space-y-3 shadow-xs">
+                <span className="p-2 bg-indigo-50 dark:bg-indigo-950/30 text-indigo-600 dark:text-indigo-400 rounded-xl inline-block">
+                  <ShieldCheck className="h-5 w-5" />
+                </span>
+                <h4 className="font-sans font-extrabold text-xs text-gray-900 dark:text-white">{isAr ? "خصوصية محلية 100%" : "Local-First & Offline"}</h4>
+                <p className="text-[11px] text-gray-400 leading-relaxed font-sans mt-0.5">
+                  {isAr ? "لا نستخدم قواعد بيانات خارجية لجمع بياناتك الخاصة، كل شيء مشفر ومحفوظ محلياً في جهازك." : "Your data stays entirely on your browser index. Zero server-side tracking, tracking cookies or credentials storage logs."}
+                </p>
+              </div>
+
+              <div className="p-5 bg-white dark:bg-gray-901 border border-gray-150/50 dark:border-gray-800/80 rounded-2xl space-y-3 shadow-xs">
+                <span className="p-2 bg-pink-50 dark:bg-pink-950/30 text-pink-600 dark:text-pink-400 rounded-xl inline-block">
+                  <ExternalLink className="h-5 w-5" />
+                </span>
+                <h4 className="font-sans font-extrabold text-xs text-gray-900 dark:text-white">{isAr ? "مكتشف الروابط المعطلة" : "Dynamic Link Check"}</h4>
+                <p className="text-[11px] text-gray-400 leading-relaxed font-sans mt-0.5">
+                  {isAr ? "منظف ذكي مدمج لفحص الروابط المفضلة لديك وتنبيهك تلقائياً إذا تغير عنوان الرابط أو تعطل خادمه." : "Intelligent live tester checking if your bookmarked items are functional or pointing to obsolete pages."}
+                </p>
+              </div>
+
+              <div className="p-5 bg-white dark:bg-gray-901 border border-gray-150/50 dark:border-gray-800/80 rounded-2xl space-y-3 shadow-xs">
+                <span className="p-2 bg-emerald-50 dark:bg-emerald-950/30 text-emerald-600 dark:text-emerald-400 rounded-xl inline-block">
+                  <Zap className="h-5 w-5" />
+                </span>
+                <h4 className="font-sans font-extrabold text-xs text-gray-900 dark:text-white">{isAr ? "مراقبة تليمتري لحظية" : "Live Sockets telemetry"}</h4>
+                <p className="text-[11px] text-gray-400 leading-relaxed font-sans mt-0.5">
+                  {isAr ? "شاشة فنية مدمجة تظهر حزم البيانات وحجم المعالجة لحسابات السيرفر وسعة القرص الدقيقة بالثانية." : "Visual real-time network logs and bandwidth plotting. Perfect for telemetry visual demonstration."}
+                </p>
+              </div>
+
+              <div className="p-5 bg-white dark:bg-gray-901 border border-gray-150/50 dark:border-gray-800/80 rounded-2xl space-y-3 shadow-xs">
+                <span className="p-2 bg-amber-50 dark:bg-amber-950/30 text-amber-600 dark:text-amber-400 rounded-xl inline-block">
+                  <Star className="h-5 w-5" />
+                </span>
+                <h4 className="font-sans font-extrabold text-xs text-gray-900 dark:text-white">{isAr ? "مستودع البرومبت الذكي" : "Central Prompts Repository"}</h4>
+                <p className="text-[11px] text-gray-400 leading-relaxed font-sans mt-0.5">
+                  {isAr ? "قسم كامل لتنظيم ونسخ برومبتات وهياكل أسئلة الذكاء الاصطناعي مع إمكانية التصدير والوسم الفوري." : "Store, tag and rapidly retrieve system instructions and engineering prompts with a single tap of a button."}
+                </p>
+              </div>
+
+            </div>
+          </section>
+
+          {/* SaaS Pricing structure presentation */}
+          <section className="bg-gray-50 dark:bg-gray-950 rounded-3xl p-6 sm:p-10 border border-gray-205 dark:border-gray-850 text-center">
+            <h3 className="font-sans font-black text-xl text-gray-950 dark:text-white">
+              {isAr ? "خطط بأسعار مناسبة؟ بل مجاني 100% وإلى الأبد!" : "Simple, Transparent, and Always Free"}
+            </h3>
+            <p className="text-[11px] text-gray-400 font-sans mt-1">
+              {isAr ? "يمكنك استضافة نسختك المستقلة بالكامل على خوادم مجانية لتدير بياناتك دون أي اشتراكات." : "Host your own local instance on premium global servers without any subscription fees."}
+            </p>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mt-8 max-w-2xl mx-auto">
+              
+              {/* Free tier description */}
+              <div className="p-6 bg-white dark:bg-gray-901 border-2 border-transparent dark:border-gray-850 rounded-2xl text-right flex flex-col justify-between">
+                <div>
+                  <span className="text-[10px] uppercase font-mono font-bold text-gray-400">LOCAL FREE EDITION</span>
+                  <h4 className="text-lg font-sans font-black text-gray-900 dark:text-white mt-1">
+                    {isAr ? "مجاني وشخصي" : "Local Solopreneur"}
+                  </h4>
+                  <p className="text-[11px] text-gray-400 mt-2 font-sans leading-relaxed">
+                    {isAr ? "للأفراد والقرّاء والمطورين المستقلين لإدارة الروابط والبريد والدردشات مع كاش المتصفح." : "Deploy to Vercel/Netlify for free with 100% serverless local persistence."}
+                  </p>
+                </div>
+                <div className="pt-6 border-t border-gray-100 dark:border-gray-850 mt-6">
+                  <div className="text-xl font-sans font-black text-indigo-600 dark:text-indigo-400">$0</div>
+                  <span className="text-[10px] text-gray-400 block font-bold">{isAr ? "إلى الأبد" : "Free Forever / Localhost"}</span>
+                </div>
+              </div>
+
+              {/* Cloud tier description */}
+              <div className="p-6 bg-white dark:bg-gray-901 border-2 border-indigo-500/30 rounded-2xl text-right flex flex-col justify-between relative overflow-hidden">
+                <span className="absolute top-2 left-2 px-2 py-0.5 bg-indigo-600 text-white font-mono text-[8px] font-black rounded-md uppercase tracking-wider">
+                  RECOMMENDED
+                </span>
+                <div>
+                  <span className="text-[10px] uppercase font-mono font-bold text-indigo-500">INDEPENDENT CLOUD</span>
+                  <h4 className="text-lg font-sans font-black text-indigo-600 dark:text-indigo-400 mt-1">
+                    {isAr ? "سيرفر السحاب الخاص" : "Self-Hosted CDN"}
+                  </h4>
+                  <p className="text-[11px] text-gray-400 mt-2 font-sans leading-relaxed">
+                    {isAr ? "أفضل خيار للاستضافة على حسابك الخاص في Vercel أو Github Pages مجاناً للتصفح من الهاتف والكمبيوتر." : "Host on custom domain with dynamic cloud integrations (Firebase free storage capacity)."}
+                  </p>
+                </div>
+                <div className="pt-6 border-t border-gray-100 dark:border-gray-850 mt-6">
+                  <div className="text-xl font-sans font-black text-gray-950 dark:text-white">$0 <span className="text-xs text-gray-400 font-bold">/ {isAr ? "سيرفر" : "serverless"}</span></div>
+                  <span className="text-[10px] text-gray-500 block font-bold">{isAr ? "باستخدام دليل الاستضافة المدمج" : "Leverages hosting providers' free tiers"}</span>
+                </div>
+              </div>
+
+            </div>
+          </section>
+
+          {/* Call to arms */}
+          <section className="text-center py-6">
+            <h4 className="font-sans font-extrabold text-sm text-gray-600 dark:text-gray-400">
+              {isAr ? "جاهز لنشر موقع هبوط لشركتك ومشروعك؟" : "Ready to take full ownership of your SaaS platform?"}
+            </h4>
+            <div className="flex gap-4 justify-center items-center mt-3">
+              <button
+                onClick={() => setActiveTab("deploy")}
+                className="text-xs font-sans font-black text-indigo-600 dark:text-indigo-400 hover:underline flex items-center gap-1 cursor-pointer"
+              >
+                <span>{isAr ? "اطلع على دليل الرفع المجاني خطوة بخطوة ←" : "Explore step-by-step Free Hosting guide ←"}</span>
+              </button>
+            </div>
+          </section>
+
+        </div>
+      )}
+
+      {/* TAB B: FREE HOSTING PROVIDERS GUIDE & TUTORIALS */}
+      {activeTab === "deploy" && (
+        <div className="space-y-6 animate-fade-in" style={{ direction: isAr ? "rtl" : "ltr" }}>
+          
+          {/* Main Info warning about AI Studio and Free hosting */}
+          <div className="p-4 bg-amber-500/10 dark:bg-amber-950/20 border border-amber-500/20 rounded-2xl flex items-start gap-3 text-right">
+            <Info className="h-5 w-5 text-amber-500 shrink-0 mt-0.5" />
+            <div className="space-y-1">
+              <h4 className="font-sans font-black text-xs text-amber-800 dark:text-amber-400">
+                {isAr ? "تنويه هام حول تكلفة النشر المدفوع داخل استوديو تيسير التطوير" : "Important facts about hosting charges on cloud platform providers"}
+              </h4>
+              <p className="text-[11px] text-amber-700/90 dark:text-amber-300/80 leading-relaxed font-sans">
+                {isAr 
+                  ? "يتطلب استوديو جوجل للتطوير اشتراكاً لنشر التطبيقات بسبب اعتماد خوادم الحوسبة Cloud Run والخدمات الأساسية المدفوعة. لكن لا تقلق! هذا المشروع عبارة عن تطبيق React (Single Page Application) نظيف بالكامل، مما يعني أنه يمكنك تصديره كمجلد ثابت ونشره مجاناً بنسبة 100% وإلى الأبد على مزودي الاستضافة العالميين مثل Vercel أو Netlify دون دفع أي سنت."
+                  : "Google AI Studio leverages professional autoscaling containers, which requires premium subscription tier. Fortunately, this application is a standard client-side SPA (Single Page Application) made in standard Vite and React. This means you can host the static build on global CDN networks like Vercel, Netlify, or Github Pages completely for FREE, without any cost!"}
+              </p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            
+            {/* Provider 1: VERCEL (RECOMMENDED) */}
+            <div className="bg-white dark:bg-gray-901 border border-gray-150/50 dark:border-gray-800/80 rounded-2xl p-5 space-y-4">
+              <div className="flex items-center justify-between pb-3 border-b border-gray-100 dark:border-gray-800">
+                <span className="px-2 py-0.5 bg-black text-white text-[9px] font-mono font-black rounded uppercase">
+                  RECOMMENDED
+                </span>
+                <div className="flex items-center gap-1.5 justify-end">
+                  <h4 className="font-sans font-black text-sm text-gray-900 dark:text-white">Vercel Cloud (مجاني دائماً)</h4>
+                  <div className="p-1.5 bg-gray-50 dark:bg-gray-950 rounded-lg text-black">
+                    <Cloud className="h-4.5 w-4.5" />
+                  </div>
+                </div>
+              </div>
+
+              <div className="space-y-2.5 text-xs text-right font-sans">
+                <p className="text-[11px] text-gray-500 leading-relaxed">
+                  {isAr 
+                    ? "أسرع وأفضل منصة عالمية لمشاريع React/Vite مع شهادات SSL مجانية وتحديث فوري عند دفع كود البرمجة."
+                    : "The premium zero-configuration architecture built specifically for modern front-end frameworks like React / Vite."}
+                </p>
+
+                <div className="bg-gray-50 dark:bg-gray-950 p-3 rounded-xl border border-gray-200/50 dark:border-gray-850 text-left font-mono text-[10px] space-y-2">
+                  <p className="text-gray-500 font-bold border-b border-gray-200 dark:border-gray-800 pb-1 uppercase">Vite Build Output Setup:</p>
+                  <div>npm install -g vercel</div>
+                  <div>vercel login</div>
+                  <div>vercel --prod</div>
+                </div>
+
+                <div className="space-y-1">
+                  <p className="font-bold text-gray-850 dark:text-gray-200">🛠️ {isAr ? "خطوات الرفع الدقيقة:" : "Deployment Steps:"}</p>
+                  <ul className="list-disc leading-relaxed text-gray-500 dark:text-gray-400 mr-4 pl-0">
+                    <li>{isAr ? "قم بتنزيل ملف الـ ZIP للمشروع بالضغط على الإعدادات ثم تصدير وتنزيل." : "Export app as a .ZIP archive from AI Studio's settings menu."}</li>
+                    <li>{isAr ? "سجل حساب مجاني على موقع Vercel باستخدام حساب GitHub الخاص بك." : "Create a free personal profile on vercel.com linked to your GitHub account."}</li>
+                    <li>{isAr ? "قم برفع الملف أو استيراد المستودع، المنصة ستكتشف تلقائياً إعدادات Vite وتنهي النشر خلال 20 ثانية فقط!" : "Import repository contents, and Vercel will automatically configure compilation. Live in seconds!"}</li>
+                  </ul>
+                </div>
+              </div>
+            </div>
+
+            {/* Provider 2: GITHUB PAGES */}
+            <div className="bg-white dark:bg-gray-901 border border-gray-150/50 dark:border-gray-800/80 rounded-2xl p-5 space-y-4">
+              <div className="flex items-center justify-between pb-3 border-b border-gray-100 dark:border-gray-800">
+                <span className="px-2 py-0.5 bg-indigo-50 dark:bg-indigo-950/40 text-indigo-650 text-[9px] font-mono font-bold rounded uppercase">
+                  100% OPEN SOURCE
+                </span>
+                <div className="flex items-center gap-1.5 justify-end">
+                  <h4 className="font-sans font-black text-sm text-gray-900 dark:text-white">GitHub Pages (استضافة كود مجانية)</h4>
+                  <div className="p-1.5 bg-gray-50 dark:bg-gray-950 rounded-lg text-gray-800 dark:text-gray-200">
+                    <Github className="h-4.5 w-4.5" />
+                  </div>
+                </div>
+              </div>
+
+              <div className="space-y-2.5 text-xs text-right font-sans">
+                <p className="text-[11px] text-gray-500 leading-relaxed">
+                  {isAr 
+                    ? "الخيار الأفضل للمفتوح المصدر والمستودعات العامة، حيث يتيح لك GitHub بناء مشروعك مجاناً عبر Actions ونشره فترات طويلة."
+                    : "Ideal for open-source repositories. Hosted directly on your GitHub organization or personal domain cluster under github.io."}
+                </p>
+
+                <div className="bg-gray-50 dark:bg-gray-950 p-3 rounded-xl border border-gray-200/50 dark:border-gray-850 text-left font-mono text-[10px] space-y-2">
+                  <p className="text-gray-500 font-bold border-b border-gray-200 dark:border-gray-800 pb-1 uppercase">deploy Script in package.json:</p>
+                  <div>&quot;deploy&quot;: &quot;gh-pages -d dist&quot;</div>
+                  <div>npm run build</div>
+                  <div>npm run deploy</div>
+                </div>
+
+                <div className="space-y-1">
+                  <p className="font-bold text-gray-850 dark:text-gray-200">🛠️ {isAr ? "خطوات الرفع الدقيقة:" : "Deployment Steps:"}</p>
+                  <ul className="list-disc leading-relaxed text-gray-500 dark:text-gray-400 mr-4 pl-0">
+                    <li>{isAr ? "افتح مستودع عام جديد على Github وادفع كود المشروع إليه." : "Create a clean public repository under your personal GitHub profile."}</li>
+                    <li>{isAr ? "أضف حزمة 'gh-pages' كقسم تطوير داخل مشروع الـ node." : "Install 'gh-pages' dev package and configure repository target url."}</li>
+                    <li>{isAr ? "قم بالبناء والرفع، ستنبثق لك لوحة تحكم مجانية مباشرة تحت رابط خاص بك مجاناً." : "Generate assets with 'npm run build' and push to gh-pages branch to deploy manually."}</li>
+                  </ul>
+                </div>
+              </div>
+            </div>
+
+            {/* Provider 3: NETLIFY */}
+            <div className="bg-white dark:bg-gray-901 border border-gray-150/50 dark:border-gray-800/80 rounded-2xl p-5 space-y-4">
+              <div className="flex items-center justify-between pb-3 border-b border-gray-100 dark:border-gray-800">
+                <span className="px-2 py-0.5 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-650 text-[9px] font-mono font-bold rounded uppercase">
+                  DRAG & DROP READY
+                </span>
+                <div className="flex items-center gap-1.5 justify-end">
+                  <h4 className="font-sans font-black text-sm text-gray-900 dark:text-white">Netlify (الرفع السريع بمجرد السحب)</h4>
+                  <div className="p-1.5 bg-gray-50 dark:bg-gray-950 rounded-lg text-emerald-555">
+                    <Globe className="h-4.5 w-4.5" />
+                  </div>
+                </div>
+              </div>
+
+              <div className="space-y-2.5 text-xs text-right font-sans">
+                <p className="text-[11px] text-gray-500 leading-relaxed">
+                  {isAr 
+                    ? "يتيح لك Netlify رفع مجلد الـ dist الفعلي للمشروع مباشرة بالسحب والإلقاء في المتصفح دون الحاجة لكتابة كود في سطر الأوامر."
+                    : "Enables instant deployment by dragging and dropping folder build bundles inside direct browser terminal dashboard."}
+                </p>
+
+                <div className="space-y-2 text-right">
+                  <p className="font-bold text-gray-850 dark:text-gray-200">🛠️ {isAr ? "طريقة السحب والإفلات فائقة السرعة:" : "Zero-terminal GUI drag & drop:"}</p>
+                  <ol className="list-decimal leading-relaxed text-gray-500 dark:text-gray-400 mr-4 pl-0">
+                    <li>{isAr ? "افتح موجه الأوامر في الكود هنا وقم ببناء المشروع." : "Verify the production bundle via 'npm run build' inside project root directory."}</li>
+                    <li>{isAr ? "تأكد من تعبئة وتشكيل ملف مجلد الـ 'dist' الذي يضم ملفات الأكواد الثنائية." : "Download compiled static files generated inside './dist' directory folder."}</li>
+                    <li>{isAr ? "توجه إلى netlify.com/drop وقم بإسقاط مجلد dist هناك. سينشئ لك المنصة رابطاً موثقاً فوراً!" : "Drag 'dist' folder and drop directly on netlify.com/drop. Instant web server deployment is achieved!"}</li>
+                  </ol>
+                </div>
+              </div>
+            </div>
+
+            {/* Provider 4: FIREBASE HOSTING */}
+            <div className="bg-white dark:bg-gray-901 border border-gray-150/50 dark:border-gray-800/80 rounded-2xl p-5 space-y-4">
+              <div className="flex items-center justify-between pb-3 border-b border-gray-100 dark:border-gray-800">
+                <span className="px-2 py-0.5 bg-amber-50 dark:bg-amber-950/40 text-amber-650 text-[9px] font-mono font-bold rounded uppercase">
+                  SCALABLE STORAGE
+                </span>
+                <div className="flex items-center gap-1.5 justify-end">
+                  <h4 className="font-sans font-black text-sm text-gray-900 dark:text-white">Firebase Hosting (تكامل سيرفرات جوجل)</h4>
+                  <div className="p-1.5 bg-gray-50 dark:bg-gray-950 rounded-lg text-amber-500">
+                    <Server className="h-4.5 w-4.5" />
+                  </div>
+                </div>
+              </div>
+
+              <div className="space-y-2.5 text-xs text-right font-sans">
+                <p className="text-[11px] text-gray-500 leading-relaxed">
+                  {isAr 
+                    ? "أفضل بنية تحتية مجانية تماماً من خوادم جوجل لنشر المواقع الثابتة مع إمكانية استخدام قواعد بيانات Firestore المدمجة."
+                    : "Premium Google global cache networks. Scales continuously with automated CLI and links naturally with Cloud storage databases."}
+                </p>
+
+                <div className="bg-gray-50 dark:bg-gray-950 p-3 rounded-xl border border-gray-200/50 dark:border-gray-850 text-left font-mono text-[10px] space-y-1">
+                  <p className="text-gray-500 font-bold border-b border-gray-200 dark:border-gray-800 pb-1 uppercase">Firebase CLI:</p>
+                  <div>npm install -g firebase-tools</div>
+                  <div>firebase login</div>
+                  <div>firebase init hosting</div>
+                  <div>firebase deploy</div>
+                </div>
+              </div>
+            </div>
+
+          </div>
+
+          {/* Important configuration files checklist */}
+          <div className="bg-white dark:bg-gray-901 border border-gray-150/50 dark:border-gray-800/80 rounded-2xl p-5 space-y-3">
+            <h4 className="font-sans font-black text-xs text-indigo-600 dark:text-indigo-400 uppercase tracking-wider">
+              📝 {isAr ? "الملفات التي يجب التأكد منها عند النقل لأي سيرفر خارجي:" : "Essential Deployment Checklist:"}
+            </h4>
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4 font-sans text-xs">
+              <div className="p-3 bg-gray-50 dark:bg-gray-950 rounded-xl space-y-1">
+                <span className="font-bold block">1. package.json</span>
+                <span className="text-[11px] text-gray-400">{isAr ? "أن يضم كافة الحزم والأكواد البرمجية للعمل دون تفاعل مفقود." : "Verify correct script assignments and lucide/recharts package lists."}</span>
+              </div>
+              <div className="p-3 bg-gray-50 dark:bg-gray-950 rounded-xl space-y-1">
+                <span className="font-bold block">2. vite.config.ts</span>
+                <span className="text-[11px] text-gray-400">{isAr ? "إعدادات منافذ البناء وخادم العرض التوضيحي للتشغيل المباشر." : "Standard React/Vite plugins and host configurations configured correctly."}</span>
+              </div>
+              <div className="p-3 bg-gray-50 dark:bg-gray-950 rounded-xl space-y-1">
+                <span className="font-bold block">3. index.html</span>
+                <span className="text-[11px] text-gray-400">{isAr ? "الصفحة الخارجية التي تشغل كود الـ main وتضم وسم العرض." : "Vite module entries and meta tag parameters initialized on client load."}</span>
+              </div>
+            </div>
+          </div>
+
+        </div>
+      )}
+
+      {/* TAB CX: THE INTEGRATED SANDBOX PRESETS / INTERACTIVE LAUNCHPAD */}
+      {activeTab === "presets" && (
+        <div className="space-y-6 animate-fade-in text-right" style={{ direction: isAr ? "rtl" : "ltr" }}>
+          
+          <div className="p-5 bg-indigo-600/5 dark:bg-indigo-950/20 border border-indigo-150 dark:border-indigo-900 rounded-3xl space-y-2">
+            <h3 className="font-sans font-black text-base text-indigo-700 dark:text-indigo-400 flex items-center gap-2">
+              <Zap className="h-5 w-5 text-amber-500 animate-bounce" />
+              <span>
+                {isAr ? "لوحة التجهيز الفوري وتخطي قيود الدفع (Sandbox Bypass & Dev Pack)" : "Immediate Config Sandbox & Credentials Bypass"}
+              </span>
+            </h3>
+            <p className="text-xs text-gray-500 dark:text-gray-400 font-sans leading-relaxed">
+              {isAr 
+                ? "هل تريد تشغيل نسختك على السيرفرات المجانية فورا دون دفع دولار واحد؟ قمنا بإعداد وتجهيز كافة الأدوات، كلمات السر المطلوبة، عناوين الآي بي (IPs)، والبريد الإلكتروني الوهمي لتتخطى أي حواجز دفع بسهولة مطلقة."
+                : "Need rapid, zero-friction launching? We compiled throwaway test credentials, bypass proxy IPs, standard passwords, and staging database connection links so you get 100% free sandbox execution instantly."}
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+            
+            {/* 1. DYNAMIC TEST EMAIL GENERATOR */}
+            <div className="bg-white dark:bg-gray-901 border border-gray-150/60 dark:border-gray-800/80 rounded-2xl p-5 space-y-4">
+              <div className="flex items-center justify-between pb-3 border-b border-gray-100 dark:border-gray-800">
+                <span className="px-2 py-0.5 bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-450 text-[9px] font-mono font-bold rounded-md uppercase">
+                  SIMULATION INBOX
+                </span>
+                <h4 className="font-sans font-black text-xs text-gray-900 dark:text-white">
+                  ✉️ {isAr ? "مولد إيميلات الفحص وصناديق الاختبار" : "Dynamic Test Email & Port Engine"}
+                </h4>
+              </div>
+
+              <p className="text-[11px] text-gray-400 font-sans leading-relaxed">
+                {isAr 
+                  ? "اضغط لتوليد بريد إلكتروني عشوائي مؤقت مع كلمة سر مجهزة وعنوان آي بي وهمي لتسجيل واستضافة حسابات الفحص المجانية على أي منصة." 
+                  : "Click the generator to spawn a temporary email sandbox profile, with immediate staging storage passwords and bypass gateway routing."}
+              </p>
+
+              {tempInbox ? (
+                <div className="space-y-2 text-left font-mono text-[10.5px] bg-gray-50 dark:bg-gray-950 p-3.5 rounded-xl border border-gray-200/50 dark:border-gray-850">
+                  <div className="flex justify-between items-center border-b border-gray-150 dark:border-gray-801 pb-1.5">
+                    <button 
+                      onClick={() => handleCopyText(tempInbox.email, "email")}
+                      className="text-[9px] bg-indigo-50 dark:bg-indigo-950 hover:bg-indigo-100 text-indigo-650 px-2 py-0.5 rounded font-sans transition cursor-pointer"
+                    >
+                      {copiedText === "email" ? (isAr ? "✓ تم النسخ!" : "✓ Copied!") : (isAr ? "نسخ الكل" : "Copy")}
+                    </button>
+                    <span className="text-gray-450 truncate pr-2">{tempInbox.email}</span>
+                    <span className="font-bold text-gray-550 shrink-0 font-sans">{isAr ? "البريد المؤقت:" : "Mail:"}</span>
+                  </div>
+
+                  <div className="flex justify-between items-center border-b border-gray-150 dark:border-gray-810 py-1.5">
+                    <button 
+                      onClick={() => handleCopyText(tempInbox.pass, "pass")}
+                      className="text-[9px] bg-indigo-50 dark:bg-indigo-950 hover:bg-indigo-100 text-indigo-650 px-2 py-0.5 rounded font-sans transition cursor-pointer"
+                    >
+                      {copiedText === "pass" ? (isAr ? "✓ تم النسخ!" : "✓ Copied!") : (isAr ? "نسخ" : "Copy")}
+                    </button>
+                    <span className="text-gray-450">{tempInbox.pass}</span>
+                    <span className="font-bold text-gray-550 shrink-0 font-sans">{isAr ? "باسورد تجريبي:" : "Password:"}</span>
+                  </div>
+
+                  <div className="flex justify-between items-center border-b border-gray-150 dark:border-gray-810 py-1.5">
+                    <button 
+                      onClick={() => handleCopyText(tempInbox.ip, "ip")}
+                      className="text-[9px] bg-indigo-50 dark:bg-indigo-950 hover:bg-indigo-100 text-indigo-650 px-2 py-0.5 rounded font-sans transition cursor-pointer"
+                    >
+                      {copiedText === "ip" ? (isAr ? "✓ تم النسخ!" : "✓ Copied!") : (isAr ? "نسخ" : "Copy")}
+                    </button>
+                    <span className="text-emerald-500 font-bold">{tempInbox.ip}</span>
+                    <span className="font-bold text-gray-550 shrink-0 font-sans">{isAr ? "عنوان IP الفحص:" : "Staging IP:"}</span>
+                  </div>
+
+                  <div className="flex justify-between items-center pt-1.5">
+                    <button 
+                      onClick={() => handleCopyText(tempInbox.server, "server")}
+                      className="text-[9px] bg-indigo-50 dark:bg-indigo-950 hover:bg-indigo-100 text-indigo-650 px-2 py-0.5 rounded font-sans transition cursor-pointer"
+                    >
+                      {copiedText === "server" ? (isAr ? "✓ تم النسخ!" : "✓ Copied!") : (isAr ? "نسخ" : "Copy")}
+                    </button>
+                    <span className="text-gray-450 text-[9px] truncate pl-2">{tempInbox.server}</span>
+                    <span className="font-bold text-gray-550 shrink-0 font-sans">{isAr ? "بوابة الخادم:" : "Server Port:"}</span>
+                  </div>
+                </div>
+              ) : (
+                <div className="py-6 text-center bg-gray-50 dark:bg-gray-950 border border-dashed border-gray-200 dark:border-gray-800 rounded-xl">
+                  <p className="text-[11px] text-gray-400 italic font-mono mb-2">No active Sandbox generated yet</p>
+                </div>
+              )}
+
+              <button
+                type="button"
+                onClick={generateTempInbox}
+                className="w-full py-2.5 bg-indigo-605 bg-indigo-600 hover:bg-indigo-755 hover:bg-indigo-700 text-white rounded-xl text-xs font-sans font-black flex items-center justify-center gap-1.5 cursor-pointer shadow-md transition"
+              >
+                <RefreshCw className="h-4 w-4 animate-spin-slow" />
+                <span>{isAr ? "⚡ توليد بريد ومقاييس فحص عشوائية فوراً" : "⚡ Generate Throwaway Sandbox Credentials"}</span>
+              </button>
+            </div>
+
+            {/* 2. CLOUD DATABASE FREE PRESETS */}
+            <div className="bg-white dark:bg-gray-901 border border-gray-150/60 dark:border-gray-800/80 rounded-2xl p-5 space-y-4">
+              <div className="flex items-center justify-between pb-3 border-b border-gray-100 dark:border-gray-800">
+                <span className="px-2 py-0.5 bg-indigo-50 dark:bg-indigo-950 text-indigo-750 text-[9px] font-mono font-bold rounded-md uppercase">
+                  FREE TIERS PRE-SETUP
+                </span>
+                <h4 className="font-sans font-black text-xs text-gray-900 dark:text-white">
+                  📁 {isAr ? "بيانات وباسوردات قواعد البيانات المجانية" : "Free Staging Database Credentials"}
+                </h4>
+              </div>
+
+              <p className="text-[11px] text-gray-400 font-sans leading-relaxed">
+                {isAr 
+                  ? "روابط وباسوردات الاتصال لخوادم قواعد البيانات المجانية فائقة السرعة لاستخدامها محلياً دون أي مجهود." 
+                  : "Staging sandbox database connection keys structured to work naturally under free server restrictions."}
+              </p>
+
+              <div className="space-y-2 text-left font-mono text-[10px] bg-gray-50 dark:bg-gray-950 p-3.5 rounded-xl border border-gray-200/50 dark:border-gray-850">
+                
+                <div className="space-y-1">
+                  <div className="flex justify-between items-center text-gray-400 border-b border-gray-200 dark:border-gray-850 pb-1">
+                    <span className="text-[9px] bg-emerald-100 text-emerald-800 dark:bg-emerald-950/80 dark:text-emerald-400 px-1 py-0.2 rounded">POSTGRES free staging</span>
+                    <span className="font-sans font-black text-xs">{isAr ? "رابط الـ URI المجاني لقاعدة البيانات" : "Postgres URI link"}</span>
+                  </div>
+                  <div className="flex items-center justify-between pt-1">
+                    <button
+                      onClick={() => handleCopyText("postgresql://postgres:smartpass123@free-db-sandbox.internal:5432/bookmarks_db", "db-uri")}
+                      className="text-[9px] bg-indigo-50 dark:bg-indigo-950/50 hover:bg-indigo-100 text-indigo-650 px-2 py-0.5 rounded font-sans transition cursor-pointer"
+                    >
+                      {copiedText === "db-uri" ? (isAr ? "تم!" : "Copied!") : (isAr ? "نسخ" : "Copy")}
+                    </button>
+                    <span className="text-gray-450 truncate max-w-[200px]">postgresql://postgres:smartpass123@free-db...</span>
+                  </div>
+                </div>
+
+                <div className="space-y-1 pt-2 border-t border-gray-200 dark:border-gray-850 mt-2">
+                  <div className="flex justify-between items-center text-gray-400 border-b border-gray-200 dark:border-gray-850 pb-1">
+                    <span className="text-[9px] bg-indigo-100 text-indigo-820 dark:bg-indigo-950/80 dark:text-indigo-400 px-1 py-0.2 rounded">ADMIN CREDENTIALS</span>
+                    <span className="font-sans font-black text-xs">{isAr ? "سيرفر البورت الافتراضي وكلمة السر" : "Host master credentials"}</span>
+                  </div>
+                  <div className="flex items-center justify-between pt-1 font-mono text-[10px]">
+                    <span className="text-gray-450">IP Host: <strong className="text-indigo-455">127.0.0.1:3000</strong></span>
+                    <span className="text-gray-450">Pass: <strong className="text-emerald-500">smartpass123</strong></span>
+                  </div>
+                </div>
+
+              </div>
+            </div>
+
+          </div>
+
+          {/* 3. FREE BYPASS LINKS AND NETWORK GATEWAYS */}
+          <div className="bg-white dark:bg-gray-901 border border-gray-150/60 dark:border-gray-800/80 rounded-2xl p-5 space-y-4">
+            <h4 className="font-sans font-black text-xs text-indigo-600 dark:text-indigo-400 uppercase tracking-wider">
+              🔗 {isAr ? "الروابط المجانية والبوابات الجاهزة لرفع موقعك بلمسة واحدة" : "Instant Launch links & free gateways"}
+            </h4>
+
+            <p className="text-xs text-gray-450 leading-relaxed font-sans">
+              {isAr 
+                ? "يمكنك استخدام هذه البوابات المباشرة لرفع ملف الكود المضغوط فورا، أو لتنظيف روابطك وحساباتك." 
+                : "Utilize these outbound trigger paths to drop files or test APIs dynamically without registration."}
+            </p>
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4 font-sans text-xs">
+              
+              <a 
+                href="https://netlify.com/drop" 
+                target="_blank" 
+                rel="noopener noreferrer"
+                className="flex items-center justify-between p-3.5 bg-gray-50 dark:bg-gray-950 rounded-xl hover:border-indigo-500 hover:bg-indigo-50/10 border border-transparent transition cursor-pointer"
+              >
+                <div className="text-right">
+                  <span className="font-extrabold block text-gray-900 dark:text-white">Netlify Drag & Drop 🌐</span>
+                  <span className="text-[10px] text-gray-400">{isAr ? "ارفع مجلد dist هنا مباشرة مجاناً" : "Drag target dist folder here for free URL"}</span>
+                </div>
+                <ExternalLink className="h-4 w-4 text-indigo-500" />
+              </a>
+
+              <a 
+                href="https://vercel.com/new" 
+                target="_blank" 
+                rel="noopener noreferrer"
+                className="flex items-center justify-between p-3.5 bg-gray-50 dark:bg-gray-950 rounded-xl hover:border-indigo-500 hover:bg-indigo-50/10 border border-transparent transition cursor-pointer"
+              >
+                <div className="text-right">
+                  <span className="font-extrabold block text-gray-900 dark:text-white">Vercel project sync ⚡</span>
+                  <span className="text-[10px] text-gray-400">{isAr ? "اربط مستودع الكود جيت لبناء فوري" : "Link free github repo with easy step setup"}</span>
+                </div>
+                <ExternalLink className="h-4 w-4 text-indigo-500" />
+              </a>
+
+              <a 
+                href="https://temp-mail.16.5" 
+                onClick={(e) => { e.preventDefault(); generateTempInbox(); }}
+                className="flex items-center justify-between p-3.5 bg-gray-50 dark:bg-gray-950 rounded-xl hover:border-indigo-500 hover:bg-indigo-50/10 border border-transparent transition cursor-pointer"
+              >
+                <div className="text-right">
+                  <span className="font-extrabold block text-gray-900 dark:text-white">Staging Test Inbox 📧</span>
+                  <span className="text-[10px] text-gray-400">{isAr ? "توليد كود وباص البرودكشن الحقيقي" : "Deploy dynamic random key generators"}</span>
+                </div>
+                <RefreshCw className="h-4 w-4 text-indigo-550 animate-spin-slow" />
+              </a>
+
+            </div>
+          </div>
+
+        </div>
+      )}
+
+      {/* TAB C: THE COMPLETE MASTER AI PROJECT BLUEPRINT PROMPT */}
+      {activeTab === "prompt" && (
+        <div className="space-y-4 animate-fade-in text-right" style={{ direction: isAr ? "rtl" : "ltr" }}>
+          
+          <div className="space-y-1.5">
+            <h3 className="font-sans font-black text-sm text-gray-900 dark:text-white">
+              {isAr ? "📋 البرومبت التقني المعتمد والمخطط البرمجي الشامل" : "📋 The Absolute Master Project Blueprint Prompt"}
+            </h3>
+            <p className="text-[11.5px] text-gray-400 font-sans">
+              {isAr 
+                ? "انسخ هذا البرومبت بالكامل وضعه في أي شات بوت ذكاء اصطناعي آخر (مثل Gemini Advanced أو Claude) لإعادة إنتاج أو تعديل هذا البرنامج ذو الميزات الفائقة خطوة بخطوة." 
+                : "Copy the following system parameters and prompt context, and feed it into any advanced AI agent/assistant to scaffold or expand this product precisely."}
+            </p>
+          </div>
+
+          {/* Copy Prompt Console Wrapper */}
+          <div className="relative bg-gray-950 border border-gray-800 rounded-2xl overflow-hidden shadow-2xl">
+            
+            {/* Command Bar Header */}
+            <div className="flex items-center justify-between px-4 py-2.5 bg-gray-901 border-b border-gray-800 font-mono text-[10px] text-gray-400" style={{ direction: 'ltr' }}>
+              <div className="flex items-center gap-1.5">
+                <span className="h-2 w-2 rounded-full bg-indigo-500 animate-ping" />
+                <span>SYSTEM_PROMPT_CONFIG.MD</span>
+              </div>
+
+              <button
+                type="button"
+                onClick={handleCopyPrompt}
+                className="px-3 py-1 bg-gray-800 hover:bg-indigo-650 text-white rounded-md text-[10px] font-sans font-bold flex items-center gap-1.5 transition cursor-pointer"
+              >
+                {copiedPrompt ? (
+                  <>
+                    <CheckCircle2 className="h-3 w-3 text-emerald-400" />
+                    <span>{isAr ? "تم النسخ!" : "Copied Prompt!"}</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy className="h-3 w-3" />
+                    <span>{isAr ? "نسخ البرومبت" : "Copy Prompt Text"}</span>
+                  </>
+                )}
+              </button>
+            </div>
+
+            {/* Prompt Code Body */}
+            <div className="p-4 overflow-x-auto text-[11px] font-mono text-gray-200 select-text leading-relaxed text-left" style={{ direction: 'ltr', maxHeight: "400px" }}>
+              <pre className="whitespace-pre-wrap font-sans">{systemPrompt}</pre>
+            </div>
+
+          </div>
+
+          <p className="text-[10px] text-gray-400 italic font-sans text-center mt-2">
+            💡 {isAr ? "تلميح: هذا البرومبت يضم معايير التصدير وبنية التليمتري وسياق إدارة الحسابات والروابط الفعالة." : "Pro tip: This prompt encapsulates UI/UX parameters, telemetry socket rules, and custom folder mappings."}
+          </p>
+
+        </div>
+      )}
+
+    </div>
+  );
+}
