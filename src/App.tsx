@@ -1,0 +1,734 @@
+/**
+ * @license
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+import React, { useState, useEffect, useCallback } from "react";
+import { ThemeProvider, useTheme } from "./contexts/ThemeContext";
+import { LanguageProvider, useLanguage } from "./contexts/LanguageContext";
+import { useWorkspace } from "./hooks/useWorkspace";
+import { Navbar } from "./components/common/Navbar";
+import { Sidebar } from "./components/common/Sidebar";
+import { SearchBar } from "./components/common/SearchBar";
+import { AIChatbot } from "./components/common/AIChatbot";
+import { AutomatedBackupPrompt } from "./components/common/AutomatedBackupPrompt";
+
+// Modals
+import { AddBookmarkModal } from "./components/bookmarks/AddBookmarkModal";
+import { AddEmailModal } from "./components/emails/AddEmailModal";
+import { SmartFixModal } from "./components/bookmarks/SmartFixModal";
+
+// Views/Pages
+import { Dashboard } from "./pages/Dashboard";
+import { Analytics } from "./pages/Analytics";
+import { Settings } from "./pages/Settings";
+import { Trash } from "./pages/Trash";
+import { PromptsManager } from "./components/prompts/PromptsManager";
+
+// Cards
+import { BookmarkCard } from "./components/bookmarks/BookmarkCard";
+import { EmailCard } from "./components/emails/EmailCard";
+
+import { Bookmark, EmailContact, CategoryType } from "./types";
+import { Plus, FolderPlus, TagIcon, Sparkles, Filter, X } from "lucide-react";
+
+function WorkspaceApp() {
+  const { language, t, dir } = useLanguage();
+  const { theme } = useTheme();
+  
+  // Workspace Data & Operations Hook
+  const {
+    bookmarks,
+    emails,
+    folders,
+    tags,
+    prompts,
+    trashBookmarks,
+    trashEmails,
+    loading,
+    refreshAll,
+    saveBookmark,
+    deleteBookmark,
+    auditAllSavedWebsites,
+    importBookmarksHTML,
+    saveEmail,
+    deleteEmail,
+    registerEmailTouchPoint,
+    saveFolder,
+    saveTag,
+    savePrompt,
+    deletePrompt,
+    restoreBookmark,
+    restoreEmail,
+    purgeBookmarkPermanently,
+    purgeEmailPermanently,
+    clearTrashBin,
+    mergeDuplicates
+  } = useWorkspace();
+
+  // Active View Panel Layout
+  const [activeSection, setActiveSection] = useState<string>("dashboard");
+
+  // Dynamic self-syncing active SSO email state
+  const [activeSsoEmail, setActiveSsoEmail] = useState("");
+  useEffect(() => {
+    const syncSsoEmail = () => {
+      const email = localStorage.getItem("sm_sso_active_email") || localStorage.getItem("sm_sso_email") || "";
+      setActiveSsoEmail(email);
+    };
+    syncSsoEmail();
+    window.addEventListener("focus", syncSsoEmail);
+    return () => window.removeEventListener("focus", syncSsoEmail);
+  }, [activeSection]);
+
+  // Filtering Hierarchies States
+  const [selectedFolderId, setSelectedFolderId] = useState<string | null>(null);
+  const [selectedCategory, setSelectedCategory] = useState<CategoryType | null>(null);
+  const [selectedTag, setSelectedTag] = useState<string | null>(null);
+  const [smartFilter, setSmartFilter] = useState<string | null>(null);
+
+  // Search Results States
+  const [searchedBookmarkIds, setSearchedBookmarkIds] = useState<string[] | null>(null);
+  const [searchedEmailIds, setSearchedEmailIds] = useState<string[] | null>(null);
+  const [activeSearchQuery, setActiveSearchQuery] = useState<string | null>(null);
+
+  // Modal Open States
+  const [bModalOpen, setBModalOpen] = useState(false);
+  const [eModalOpen, setEModalOpen] = useState(false);
+  const [fModalOpen, setFModalOpen] = useState(false);
+  const [tModalOpen, setTModalOpen] = useState(false);
+  const [fixingBookmark, setFixingBookmark] = useState<Bookmark | null>(null);
+
+  // inline addition form states
+  const [newFolderName, setNewFolderName] = useState("");
+  const [newTagName, setNewTagName] = useState("");
+  const [newTagColor, setNewTagColor] = useState("bg-indigo-500 text-white");
+
+  // Editing payloads
+  const [editingBookmark, setEditingBookmark] = useState<Bookmark | undefined>(undefined);
+  const [editingContact, setEditingContact] = useState<EmailContact | undefined>(undefined);
+
+  // KEYBOARD ACCESSIBILITY LISTENERS
+  useEffect(() => {
+    const handleGlobalShortcuts = (e: KeyboardEvent) => {
+      // Ctrl + D -> Add Bookmark
+      if (e.ctrlKey && e.key.toLowerCase() === "d") {
+        e.preventDefault();
+        handleAddBookmarkClick();
+      }
+      // Ctrl + Shift + E -> Add Contact email
+      if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === "e") {
+        e.preventDefault();
+        handleAddEmailClick();
+      }
+      // Ctrl + F -> Focus search input
+      if (e.ctrlKey && e.key.toLowerCase() === "f") {
+        e.preventDefault();
+        const sInput = document.getElementById("input_search_query");
+        if (sInput) sInput.focus();
+      }
+    };
+
+    window.addEventListener("keydown", handleGlobalShortcuts);
+    return () => window.removeEventListener("keydown", handleGlobalShortcuts);
+  }, []);
+
+  // Filter calculations
+  const filteredBookmarks = bookmarks.filter((b) => {
+    // 1. Keyword searches
+    if (searchedBookmarkIds !== null && !searchedBookmarkIds.includes(b.id)) {
+      return false;
+    }
+    // 2. Active folder filter
+    if (selectedFolderId !== null && b.folderId !== selectedFolderId) {
+      return false;
+    }
+    // 3. Category Filter
+    if (selectedCategory !== null && b.category !== selectedCategory) {
+      return false;
+    }
+    // 4. Tag Filter
+    if (selectedTag !== null && !b.tags.includes(selectedTag)) {
+      return false;
+    }
+    // 5. Smart Filters
+    if (smartFilter === "favorites" && !b.favorite) {
+      return false;
+    }
+    if (smartFilter === "broken" && !b.isBroken) {
+      return false;
+    }
+    if (smartFilter === "disposable") {
+      return false; // Bookmarks don't have disposable checks
+    }
+    return true;
+  });
+
+  const filteredEmails = emails.filter((em) => {
+    // 1. Keyword search list
+    if (searchedEmailIds !== null && !searchedEmailIds.includes(em.id)) {
+      return false;
+    }
+    // 2. Active Folder filter matches Category for contacts
+    if (selectedFolderId !== null && em.folderId !== selectedFolderId) {
+      return false;
+    }
+    // 3. Category
+    if (selectedCategory !== null && em.category !== selectedCategory) {
+      return false;
+    }
+    // 4. Tag
+    if (selectedTag !== null && !em.tags.includes(selectedTag)) {
+      return false;
+    }
+    // 5. Smart Filters
+    if (smartFilter === "favorites" && !em.favorite) {
+      return false;
+    }
+    if (smartFilter === "disposable" && !em.isDisposable) {
+      return false;
+    }
+    if (smartFilter === "broken") {
+      return false; // Emails don't have broken link checkers
+    }
+    return true;
+  });
+
+  // Action Click Bindings
+  const handleAddBookmarkClick = () => {
+    setEditingBookmark(undefined);
+    setBModalOpen(true);
+  };
+
+  const handleEditBookmarkClick = (b: Bookmark) => {
+    setEditingBookmark(b);
+    setBModalOpen(true);
+  };
+
+  const handleAddEmailClick = () => {
+    setEditingContact(undefined);
+    setEModalOpen(true);
+  };
+
+  const handleEditEmailClick = (c: EmailContact) => {
+    setEditingContact(c);
+    setEModalOpen(true);
+  };
+
+  const handleToggleBookmarkFork = async (b: Bookmark) => {
+    await saveBookmark({
+      ...b,
+      favorite: !b.favorite
+    });
+  };
+
+  const handleApplySmartFix = async (id: string, fixedUrl: string) => {
+    const targetB = bookmarks.find((b) => b.id === id);
+    if (targetB) {
+      await saveBookmark({
+        ...targetB,
+        url: fixedUrl,
+        isBroken: false
+      });
+    }
+  };
+
+  const handleToggleEmailFork = async (c: EmailContact) => {
+    await saveEmail({
+      ...c,
+      favorite: !c.favorite
+    });
+  };
+
+  const handleMoveToFolder = async (itemId: string, itemType: "bookmark" | "email", folderId: string | null) => {
+    try {
+      if (itemType === "bookmark") {
+        const item = bookmarks.find(b => b.id === itemId);
+        if (item) {
+          await saveBookmark({
+            ...item,
+            folderId: folderId || undefined
+          });
+        }
+      } else {
+        const item = emails.find(e => e.id === itemId);
+        if (item) {
+          await saveEmail({
+            ...item,
+            folderId: folderId || undefined
+          });
+        }
+      }
+    } catch (err) {
+      console.error("Failed to move item to folder:", err);
+    }
+  };
+
+  const handleCreateFolderSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newFolderName.trim()) return;
+    await saveFolder({
+      name: newFolderName.trim(),
+      parentId: null,
+      type: "bookmark"
+    });
+    setNewFolderName("");
+    setFModalOpen(false);
+  };
+
+  const handleCreateTagSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newTagName.trim()) return;
+    await saveTag({
+      name: newTagName.trim(),
+      color: newTagColor
+    });
+    setNewTagName("");
+    setTModalOpen(false);
+  };
+
+  // Import-export proxy hooks
+  const invokeJsonImport = async (jsonText: string) => {
+    try {
+      const parsed = JSON.parse(jsonText);
+      if (parsed.version && parsed.bookmarks && parsed.emails) {
+        // Hydrate local databases
+        localStorage.setItem("sm_bookmarks", JSON.stringify(parsed.bookmarks));
+        localStorage.setItem("sm_emails", JSON.stringify(parsed.emails));
+        if (parsed.folders) localStorage.setItem("sm_folders", JSON.stringify(parsed.folders));
+        if (parsed.tags) localStorage.setItem("sm_tags", JSON.stringify(parsed.tags));
+        await refreshAll();
+        return true;
+      }
+      return false;
+    } catch (err) {
+      console.error(err);
+      return false;
+    }
+  };
+
+  const handleClearSearchesToggle = () => {
+    setSearchedBookmarkIds(null);
+    setSearchedEmailIds(null);
+    setActiveSearchQuery(null);
+  };
+
+  const handleSearchResults = useCallback((bIds: string[] | null, eIds: string[] | null, q: string) => {
+    setSearchedBookmarkIds((prev) => {
+      if (prev === bIds) return prev;
+      if (prev && bIds && prev.length === bIds.length && prev.every((v, i) => v === bIds[i])) return prev;
+      return bIds;
+    });
+    setSearchedEmailIds((prev) => {
+      if (prev === eIds) return prev;
+      if (prev && eIds && prev.length === eIds.length && prev.every((v, i) => v === eIds[i])) return prev;
+      return eIds;
+    });
+    setActiveSearchQuery((prev) => (prev === q ? prev : (q || null)));
+  }, []);
+
+  const brokenLinksStats = bookmarks.filter(b => b.isBroken).length;
+  const disposableEmailStats = emails.filter(e => e.isDisposable).length;
+
+  return (
+    <div dir={dir} className="min-h-screen bg-gray-50/50 dark:bg-gray-950 text-gray-800 dark:text-gray-100 flex flex-col" id="app_workspace_base">
+      
+      {/* Navbar segment */}
+      <Navbar bookmarksCount={bookmarks.length} emailsCount={emails.length} />
+
+      {/* Main horizontally aligned board */}
+      <div className="flex-1 flex overflow-hidden relative" id="app_main_flexbox">
+        
+        {/* Sidebar controller */}
+        <Sidebar
+          activeSection={activeSection}
+          setActiveSection={setActiveSection}
+          folders={folders}
+          tags={tags}
+          onAddFolder={() => setFModalOpen(true)}
+          onAddTag={() => setTModalOpen(true)}
+          selectedFolderId={selectedFolderId}
+          setSelectedFolderId={setSelectedFolderId}
+          selectedCategory={selectedCategory}
+          setSelectedCategory={setSelectedCategory}
+          selectedTag={selectedTag}
+          setSelectedTag={setSelectedTag}
+          smartFilter={smartFilter}
+          setSmartFilter={setSmartFilter}
+          brokenCount={brokenLinksStats}
+          disposableCount={disposableEmailStats}
+          onMoveToFolder={handleMoveToFolder}
+        />
+
+        {/* Core Content board */}
+        <main className="flex-1 overflow-y-auto px-6 py-6 space-y-6" id="app_content_scroller">
+          
+          {/* Universal Search Bar */}
+          <SearchBar
+            bookmarks={bookmarks}
+            emails={emails}
+            onSearchResults={handleSearchResults}
+          />
+
+          {/* Active filter / Search results alert indicator banner */}
+          {(activeSearchQuery || selectedCategory || selectedTag || selectedFolderId || smartFilter) && (
+            <div className="bg-indigo-50/35 dark:bg-indigo-950/20 border border-indigo-100/50 dark:border-indigo-950/80 p-3.5 rounded-xl flex items-center justify-between" id="active_filters_banner">
+              <div className="flex items-center gap-2.5 text-xs text-indigo-800 dark:text-indigo-400 font-sans font-semibold">
+                <Filter className="h-4 w-4 text-indigo-500 shrink-0" />
+                <span>
+                  {activeSearchQuery ? `${t("searchHelper")} "${activeSearchQuery}"` : ""}
+                  {!activeSearchQuery && selectedCategory ? `${t("category")}: ${t(`categories.${selectedCategory}`)}` : ""}
+                  {!activeSearchQuery && selectedTag ? `${t("tags")}: ${selectedTag}` : ""}
+                  {!activeSearchQuery && selectedFolderId ? `${t("folders")}: ${folders.find(x => x.id === selectedFolderId)?.name}` : ""}
+                  {!activeSearchQuery && smartFilter ? `${t("stats.recentActivity")}: ${t(smartFilter === "favorites" ? "favorites" : smartFilter === "broken" ? "brokenLinks" : "disposableEmails")}` : ""}
+                </span>
+              </div>
+              <button
+                id="btn_clear_active_search_filters"
+                onClick={() => {
+                  handleClearSearchesToggle();
+                  setSelectedFolderId(null);
+                  setSelectedCategory(null);
+                  setSelectedTag(null);
+                  setSmartFilter(null);
+                }}
+                className="text-xs text-rose-600 hover:text-rose-700 font-semibold flex items-center gap-1 cursor-pointer font-sans"
+              >
+                <X className="h-3.5 w-3.5" />
+                <span>مسح الفلاتر</span>
+              </button>
+            </div>
+          )}
+
+          {/* Page Routing */}
+          <section id="app_view_router_viewport">
+            {loading ? (
+              <div className="flex flex-col items-center justify-center py-24 space-y-3" id="app_loader_view">
+                <div className="h-10 w-10 border-4 border-indigo-600 border-t-transparent rounded-full animate-spin" />
+                <p className="text-sm font-sans text-gray-500 dark:text-gray-400">Loading your secure workspace...</p>
+              </div>
+            ) : (
+              <>
+                {/* 1. Dashboard Page */}
+                {activeSection === "dashboard" && (
+                  <Dashboard
+                    bookmarks={filteredBookmarks}
+                    emails={filteredEmails}
+                    folders={folders}
+                    tags={tags}
+                    onAddBookmark={handleAddBookmarkClick}
+                    onAddEmail={handleAddEmailClick}
+                    setActiveSection={setActiveSection}
+                    onEditBookmark={handleEditBookmarkClick}
+                    onDeleteBookmark={deleteBookmark}
+                    onToggleBookmarkFavorite={handleToggleBookmarkFork}
+                    onEditEmail={handleEditEmailClick}
+                    onDeleteEmail={deleteEmail}
+                    onToggleEmailFavorite={handleToggleEmailFork}
+                    onRecordEmailTouch={registerEmailTouchPoint}
+                    auditAllSavedWebsites={auditAllSavedWebsites}
+                    mergeDuplicates={mergeDuplicates}
+                    onMoveToFolder={handleMoveToFolder}
+                    onSmartFix={(b) => setFixingBookmark(b)}
+                    onAddPresetBookmark={async (b) => saveBookmark({ ...b, userId: "default-user" })}
+                  />
+                )}
+
+                {/* 2. Bookmarks listing */}
+                {activeSection === "bookmarks" && (
+                  <div className="space-y-4" id="view_bookmarks_page">
+                    <div className="flex items-center justify-between pb-2 border-b border-gray-100 dark:border-gray-800" id="bookmarks_page_header">
+                      <h2 className="font-sans font-bold text-lg text-gray-950 dark:text-white flex items-center gap-2">
+                        {t("bookmarks")}
+                        <span className="text-xs font-mono font-medium bg-indigo-50 dark:bg-indigo-950 px-2.5 py-0.5 rounded-full text-indigo-600">
+                          {filteredBookmarks.length}
+                        </span>
+                      </h2>
+                      <button
+                        id="btn_add_bookmark_trigger"
+                        onClick={handleAddBookmarkClick}
+                        className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer shadow-md shadow-indigo-600/10 transition"
+                      >
+                        <Plus className="h-4 w-4" />
+                        <span>{t("addBookmark")}</span>
+                      </button>
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5" id="bookmarks_cards_grid">
+                      {filteredBookmarks.length === 0 ? (
+                        <div className="col-span-full py-16 text-center bg-white dark:bg-gray-900 border border-gray-150/40 rounded-2xl" id="empty_list_bookmark">
+                          <p className="text-xs text-gray-400 italic">لا تتوفر روابط مطابقة للفلاتر النشطة</p>
+                        </div>
+                      ) : (
+                        filteredBookmarks.map((book) => (
+                          <BookmarkCard
+                            key={book.id}
+                            bookmark={book}
+                            onEdit={handleEditBookmarkClick}
+                            onDelete={deleteBookmark}
+                            onToggleFavorite={handleToggleBookmarkFork}
+                            folders={folders}
+                            onMoveToFolder={handleMoveToFolder}
+                            onSmartFix={(b) => setFixingBookmark(b)}
+                          />
+                        ))
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {/* 3. Emails listing */}
+                {activeSection === "emails" && (
+                  <div className="space-y-4" id="view_emails_page">
+                    <div className="flex items-center justify-between pb-2 border-b border-gray-100 dark:border-gray-800" id="emails_page_header">
+                      <h2 className="font-sans font-bold text-lg text-gray-950 dark:text-white flex items-center gap-2">
+                        {t("emails")}
+                        <span className="text-xs font-mono font-medium bg-emerald-50 dark:bg-emerald-950 px-2.5 py-0.5 rounded-full text-emerald-600">
+                          {filteredEmails.length}
+                        </span>
+                      </h2>
+                      <button
+                        id="btn_add_email_trigger"
+                        onClick={handleAddEmailClick}
+                        className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer shadow-md shadow-indigo-600/10 transition"
+                      >
+                        <Plus className="h-4 w-4" />
+                        <span>{t("addEmail")}</span>
+                      </button>
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5" id="emails_cards_grid">
+                      {filteredEmails.length === 0 ? (
+                        <div className="col-span-full py-16 text-center bg-white dark:bg-gray-900 border border-gray-150/40 rounded-2xl" id="empty_list_email">
+                          <p className="text-xs text-gray-400 italic">لا تتوفر اتصالات بريد مطابقة للفلاتر النشطة</p>
+                        </div>
+                      ) : (
+                        filteredEmails.map((cnt) => (
+                          <EmailCard
+                            key={cnt.id}
+                            contact={cnt}
+                            onEdit={handleEditEmailClick}
+                            onDelete={deleteEmail}
+                            onToggleFavorite={handleToggleEmailFork}
+                            onRecordTouch={registerEmailTouchPoint}
+                            folders={folders}
+                            onMoveToFolder={handleMoveToFolder}
+                          />
+                        ))
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {/* 4. Prompts Board */}
+                {activeSection === "prompts" && (
+                  <PromptsManager
+                    prompts={prompts}
+                    onSavePrompt={savePrompt}
+                    onDeletePrompt={deletePrompt}
+                    activeEmail={activeSsoEmail}
+                  />
+                )}
+
+                {/* 4. Analytics Board */}
+                {activeSection === "analytics" && (
+                  <Analytics
+                    bookmarks={bookmarks}
+                    emails={emails}
+                  />
+                )}
+
+                {/* 5. Settings Board */}
+                {activeSection === "settings" && (
+                  <Settings
+                    onImportBookmarksHTML={importBookmarksHTML}
+                    onImportJSON={invokeJsonImport}
+                    onRefresh={refreshAll}
+                  />
+                )}
+
+                {/* 6. Recycle Trash bin */}
+                {activeSection === "trash" && (
+                  <Trash
+                    trashBookmarks={trashBookmarks}
+                    trashEmails={trashEmails}
+                    onRestoreBookmark={restoreBookmark}
+                    onRestoreEmail={restoreEmail}
+                    onPurgeBookmark={purgeBookmarkPermanently}
+                    onPurgeEmail={purgeEmailPermanently}
+                    onClearTrash={clearTrashBin}
+                  />
+                )}
+              </>
+            )}
+          </section>
+
+        </main>
+      </div>
+
+      {/* Floating conversational drawer launcher */}
+      <AIChatbot
+        bookmarks={bookmarks}
+        emails={emails}
+        refreshAll={refreshAll}
+        mergeDuplicates={mergeDuplicates}
+      />
+
+      {/* 24 Hours Automated database backup prompt router */}
+      <AutomatedBackupPrompt />
+
+      {/* MODAL 1: Add/Edit Bookmark popup */}
+      <AddBookmarkModal
+        isOpen={bModalOpen}
+        onClose={() => setBModalOpen(false)}
+        onSave={saveBookmark}
+        editingBookmark={editingBookmark}
+        folders={folders}
+      />
+
+      {/* MODAL 2: Add/Edit Email Contact popup */}
+      <AddEmailModal
+        isOpen={eModalOpen}
+        onClose={() => setEModalOpen(false)}
+        onSave={saveEmail}
+        editingContact={editingContact}
+        folders={folders}
+      />
+
+      {/* INLINE POPUP MODAL 3: New Folder creation */}
+      {fModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 animate-fade-in" id="add_folder_popup_backdrop">
+          <div className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 w-full max-w-sm rounded-2xl shadow-3xl p-6" id="add_folder_popup">
+            <div className="flex items-center justify-between mb-4">
+              <h3 className="font-sans font-bold text-gray-905 dark:text-white text-sm flex items-center gap-1.5 text-gray-950">
+                <FolderPlus className="h-4.5 w-4.5 text-indigo-500" />
+                {t("addFolder")}
+              </h3>
+              <button
+                id="btn_folder_popup_close"
+                onClick={() => setFModalOpen(false)}
+                className="text-gray-400 hover:text-gray-650"
+              >
+                ✕
+              </button>
+            </div>
+            <form onSubmit={handleCreateFolderSubmit} className="space-y-4" id="folder_popup_form">
+              <input
+                id="input_folder_popup_name"
+                type="text"
+                value={newFolderName}
+                onChange={(e) => setNewFolderName(e.target.value)}
+                placeholder="اسم المجلد الجديد دقيق"
+                className="w-full px-4 py-2.5 rounded-xl border border-gray-200 dark:border-gray-800 bg-gray-50 dark:bg-gray-850/30 text-sm text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500/30 text-right"
+                autoFocus
+              />
+              <div className="flex justify-end gap-2.5 pt-1" id="folder_popup_actions">
+                <button
+                  id="btn_folder_popup_cancel"
+                  type="button"
+                  onClick={() => setFModalOpen(false)}
+                  className="px-3.5 py-1.5 border border-gray-200 dark:border-gray-800 text-gray-700 dark:text-gray-300 text-xs font-semibold rounded-lg hover:bg-gray-50"
+                >
+                  {t("cancel")}
+                </button>
+                <button
+                  id="btn_folder_popup_submit"
+                  type="submit"
+                  className="px-4 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold rounded-lg shadow-sm"
+                >
+                  {t("save")}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* INLINE POPUP MODAL 4: New Tag creation */}
+      {tModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 animate-fade-in" id="add_tag_popup_backdrop">
+          <div className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 w-full max-w-sm rounded-2xl shadow-3xl p-6" id="add_tag_popup">
+            <div className="flex items-center justify-between mb-4">
+              <h3 className="font-sans font-bold text-gray-905 dark:text-white text-sm flex items-center gap-1.5 text-gray-950">
+                <TagIcon className="h-4.5 w-4.5 text-indigo-550" />
+                {t("addTag")}
+              </h3>
+              <button
+                id="btn_tag_popup_close"
+                onClick={() => setTModalOpen(false)}
+                className="text-gray-400 hover:text-gray-650"
+              >
+                ✕
+              </button>
+            </div>
+            <form onSubmit={handleCreateTagSubmit} className="space-y-4" id="tag_popup_form">
+              <input
+                id="input_tag_popup_name"
+                type="text"
+                value={newTagName}
+                onChange={(e) => setNewTagName(e.target.value)}
+                placeholder="اسم الوسم"
+                className="w-full px-4 py-2.5 rounded-xl border border-gray-200 dark:border-gray-800 bg-gray-50 dark:bg-gray-850/30 text-sm text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500/30 text-right"
+                autoFocus
+              />
+              <div className="space-y-1.5" id="tag_color_picker_grid">
+                <label className="text-[10px] uppercase font-bold text-gray-400 block tracking-widest">تحديد اللون</label>
+                <div className="flex gap-2.5 justify-center">
+                  {[
+                    "bg-indigo-500 text-white", "bg-emerald-500 text-white",
+                    "bg-rose-500 text-white", "bg-amber-500 text-white", "bg-purple-500 text-white"
+                  ].map((col) => (
+                    <button
+                      key={col}
+                      id={`btn_tag_color_${col.split("-")[1]}`}
+                      type="button"
+                      onClick={() => setNewTagColor(col)}
+                      className={`h-6.5 w-6.5 rounded-full ${col.split(" ")[0]} border-2 transition ${newTagColor === col ? "border-gray-900 dark:border-white scale-110" : "border-transparent"}`}
+                    />
+                  ))}
+                </div>
+              </div>
+
+              <div className="flex justify-end gap-2.5 pt-1" id="tag_popup_actions">
+                <button
+                  id="btn_tag_popup_cancel"
+                  type="button"
+                  onClick={() => setTModalOpen(false)}
+                  className="px-3.5 py-1.5 border border-gray-200 dark:border-gray-800 text-gray-700 dark:text-gray-300 text-xs font-semibold rounded-lg hover:bg-gray-50"
+                >
+                  {t("cancel")}
+                </button>
+                <button
+                  id="btn_tag_popup_submit"
+                  type="submit"
+                  className="px-4 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold rounded-lg shadow-sm"
+                >
+                  {t("save")}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* INTELLIGENT BROKEN LINKS SMART REPAIR MODAL */}
+      <SmartFixModal
+        isOpen={fixingBookmark !== null}
+        bookmark={fixingBookmark}
+        onClose={() => setFixingBookmark(null)}
+        onApplyFix={handleApplySmartFix}
+      />
+
+    </div>
+  );
+}
+
+export default function App() {
+  return (
+    <ThemeProvider>
+      <LanguageProvider>
+        <WorkspaceApp />
+      </LanguageProvider>
+    </ThemeProvider>
+  );
+}
