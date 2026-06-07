@@ -6,9 +6,18 @@
 import { useState, useEffect, useCallback } from "react";
 import { Bookmark, EmailContact, Folder, Tag, CategoryType, PriorityType, AIPrompt } from "../types";
 import { LocalDB } from "../services/db";
-import { AIService } from "../services/api";
+import { useFirebase } from "../contexts/FirebaseContext";
+import { 
+  collection, 
+  doc, 
+  setDoc, 
+  deleteDoc, 
+  onSnapshot 
+} from "firebase/firestore";
+import { db, handleFirestoreError, OperationType } from "../services/firebase";
 
 export function useWorkspace() {
+  const { user } = useFirebase();
   const [bookmarks, setBookmarks] = useState<Bookmark[]>([]);
   const [emails, setEmails] = useState<EmailContact[]>([]);
   const [folders, setFolders] = useState<Folder[]>([]);
@@ -18,8 +27,8 @@ export function useWorkspace() {
   const [trashEmails, setTrashEmails] = useState<EmailContact[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
 
-  // 1. Core Synchronizer
-  const refreshAll = useCallback(async () => {
+  // 1. Core local synchronizer for unauthenticated sessions
+  const refreshLocalOnly = useCallback(async () => {
     try {
       const [allB, allE, allF, allT, allP, trash] = await Promise.all([
         LocalDB.getBookmarks(),
@@ -44,106 +53,413 @@ export function useWorkspace() {
     }
   }, []);
 
+  // 2. Core database subscription controller (Firestore if logged in, LocalStorage if not)
   useEffect(() => {
-    refreshAll();
-  }, [refreshAll]);
+    if (!user) {
+      refreshLocalOnly();
+      return;
+    }
 
-  // 2. Bookmarks CRUD proxy handlers
+    setLoading(true);
+
+    // Setup active listeners to Firestore subcollections
+    const pathB = `users/${user.uid}/bookmarks`;
+    const unsubBookmarks = onSnapshot(
+      collection(db, "users", user.uid, "bookmarks"),
+      (snapshot) => {
+        const list: Bookmark[] = [];
+        snapshot.forEach((doc) => {
+          list.push(doc.data() as Bookmark);
+        });
+        setBookmarks(list);
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.LIST, pathB);
+      }
+    );
+
+    const pathE = `users/${user.uid}/emails`;
+    const unsubEmails = onSnapshot(
+      collection(db, "users", user.uid, "emails"),
+      (snapshot) => {
+        const list: EmailContact[] = [];
+        snapshot.forEach((doc) => {
+          list.push(doc.data() as EmailContact);
+        });
+        setEmails(list);
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.LIST, pathE);
+      }
+    );
+
+    const pathF = `users/${user.uid}/folders`;
+    const unsubFolders = onSnapshot(
+      collection(db, "users", user.uid, "folders"),
+      (snapshot) => {
+        const list: Folder[] = [];
+        snapshot.forEach((doc) => {
+          list.push(doc.data() as Folder);
+        });
+        setFolders(list);
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.LIST, pathF);
+      }
+    );
+
+    const pathT = `users/${user.uid}/tags`;
+    const unsubTags = onSnapshot(
+      collection(db, "users", user.uid, "tags"),
+      (snapshot) => {
+        const list: Tag[] = [];
+        snapshot.forEach((doc) => {
+          list.push(doc.data() as Tag);
+        });
+        setTags(list);
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.LIST, pathT);
+      }
+    );
+
+    const pathP = `users/${user.uid}/prompts`;
+    const unsubPrompts = onSnapshot(
+      collection(db, "users", user.uid, "prompts"),
+      (snapshot) => {
+        const list: AIPrompt[] = [];
+        snapshot.forEach((doc) => {
+          list.push(doc.data() as AIPrompt);
+        });
+        setPrompts(list);
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.LIST, pathP);
+      }
+    );
+
+    // Keep trash local or load local trash
+    LocalDB.getTrash().then((trash) => {
+      setTrashBookmarks(trash.bookmarks);
+      setTrashEmails(trash.emails);
+      setLoading(false);
+    });
+
+    return () => {
+      unsubBookmarks();
+      unsubEmails();
+      unsubFolders();
+      unsubTags();
+      unsubPrompts();
+    };
+  }, [user, refreshLocalOnly]);
+
+  // 3. User First Login Auto-Migration
+  useEffect(() => {
+    if (!user) return;
+
+    const migrateData = async () => {
+      try {
+        const migrationKey = `sm_migrated_${user.uid}`;
+        if (localStorage.getItem(migrationKey) === "true") {
+          return;
+        }
+
+        const localB = await LocalDB.getBookmarks();
+        const localE = await LocalDB.getEmails();
+        const localF = await LocalDB.getFolders();
+        const localT = await LocalDB.getTags();
+        const localP = await LocalDB.getPrompts();
+
+        // Migrate Folder hierarchies
+        if (localF.length > 0) {
+          for (const f of localF) {
+            const fId = f.id.startsWith("folder-") ? "f-" + Math.random().toString(36).substring(2, 9) : f.id;
+            const docRef = doc(db, "users", user.uid, "folders", fId);
+            await setDoc(docRef, { ...f, id: fId, userId: user.uid });
+          }
+        }
+
+        // Migrate Bookmark tags list
+        if (localT.length > 0) {
+          for (const t of localT) {
+            const tId = t.id.startsWith("tag-") ? "t-" + Math.random().toString(36).substring(2, 9) : t.id;
+            const docRef = doc(db, "users", user.uid, "tags", tId);
+            await setDoc(docRef, { ...t, id: tId, userId: user.uid });
+          }
+        }
+
+        // Migrate Bookmarks collection
+        if (localB.length > 0) {
+          for (const b of localB) {
+            const bId = b.id.startsWith("seed-") ? "b-" + Math.random().toString(36).substring(2, 9) : b.id;
+            const docRef = doc(db, "users", user.uid, "bookmarks", bId);
+            await setDoc(docRef, { ...b, id: bId, userId: user.uid });
+          }
+        }
+
+        // Migrate Email Contacts
+        if (localE.length > 0) {
+          for (const e of localE) {
+            const eId = e.id.startsWith("seed-") ? "e-" + Math.random().toString(36).substring(2, 9) : e.id;
+            const docRef = doc(db, "users", user.uid, "emails", eId);
+            await setDoc(docRef, { ...e, id: eId, userId: user.uid });
+          }
+        }
+
+        // Migrate Prompts engineering list
+        if (localP.length > 0) {
+          for (const p of localP) {
+            const pId = p.id.startsWith("seed-") ? "p-" + Math.random().toString(36).substring(2, 9) : p.id;
+            const docRef = doc(db, "users", user.uid, "prompts", pId);
+            await setDoc(docRef, { ...p, id: pId });
+          }
+        }
+
+        localStorage.setItem(migrationKey, "true");
+      } catch (err) {
+        console.error("Auto-migration of local storage items to Firestore failed:", err);
+      }
+    };
+
+    migrateData();
+  }, [user]);
+
+  // 4. Manual sync trigger interface
+  const refreshAll = useCallback(async () => {
+    if (!user) {
+      await refreshLocalOnly();
+    }
+  }, [user, refreshLocalOnly]);
+
+  // 5. Bookmarks CRUD proxy handlers
   const saveBookmark = useCallback(async (b: Omit<Bookmark, "id" | "createdAt" | "updatedAt"> & { id?: string }) => {
-    const saved = await LocalDB.saveBookmark(b);
-    await refreshAll();
-    return saved;
-  }, [refreshAll]);
+    if (!user) {
+      const saved = await LocalDB.saveBookmark(b);
+      await refreshLocalOnly();
+      return saved;
+    }
+
+    const id = b.id || "b-" + Math.random().toString(36).substring(2, 9);
+    const path = `users/${user.uid}/bookmarks/${id}`;
+    const payload: Bookmark = {
+      id,
+      userId: user.uid,
+      url: b.url,
+      title: b.title,
+      description: b.description || "",
+      category: b.category,
+      tags: b.tags || [],
+      favorite: b.favorite || false,
+      folderId: b.folderId || undefined,
+      isBroken: b.isBroken || false,
+      faviconUrl: b.faviconUrl || undefined,
+      createdAt: (b as any).createdAt || new Date().toISOString(),
+      updatedAt: new Date().toISOString()
+    };
+
+    try {
+      await setDoc(doc(db, "users", user.uid, "bookmarks", id), payload);
+      return payload;
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, path);
+    }
+  }, [user, refreshLocalOnly]);
 
   const deleteBookmark = useCallback(async (id: string) => {
-    await LocalDB.deleteBookmark(id);
-    await refreshAll();
-  }, [refreshAll]);
+    // Relate trash locally to recycle bin
+    const target = bookmarks.find((x) => x.id === id);
+    if (target) {
+      const trash = JSON.parse(localStorage.getItem("sm_trash_bookmarks") || "[]");
+      trash.push(target);
+      localStorage.setItem("sm_trash_bookmarks", JSON.stringify(trash));
+    }
 
-  // 3. Contacts CRUD proxy handlers
+    if (!user) {
+      await LocalDB.deleteBookmark(id);
+      await refreshLocalOnly();
+      return;
+    }
+
+    const path = `users/${user.uid}/bookmarks/${id}`;
+    try {
+      await deleteDoc(doc(db, "users", user.uid, "bookmarks", id));
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, path);
+    }
+  }, [user, bookmarks, refreshLocalOnly]);
+
+  // 6. Contacts CRUD proxy handlers
   const saveEmail = useCallback(async (e: Omit<EmailContact, "id" | "createdAt" | "updatedAt"> & { id?: string }) => {
-    const saved = await LocalDB.saveEmail(e);
-    await refreshAll();
-    return saved;
-  }, [refreshAll]);
+    if (!user) {
+      const saved = await LocalDB.saveEmail(e);
+      await refreshLocalOnly();
+      return saved;
+    }
+
+    const id = e.id || "e-" + Math.random().toString(36).substring(2, 9);
+    const path = `users/${user.uid}/emails/${id}`;
+    const payload: EmailContact = {
+      id,
+      userId: user.uid,
+      email: e.email,
+      name: e.name || undefined,
+      domain: e.domain,
+      company: e.company || undefined,
+      category: e.category,
+      tags: e.tags || [],
+      favorite: e.favorite || false,
+      priority: e.priority || PriorityType.MEDIUM,
+      folderId: e.folderId || undefined,
+      notes: e.notes || undefined,
+      lastContacted: e.lastContacted || undefined,
+      communicationCount: e.communicationCount || 0,
+      verified: e.verified ?? false,
+      isDisposable: e.isDisposable ?? false,
+      createdAt: (e as any).createdAt || new Date().toISOString(),
+      updatedAt: new Date().toISOString()
+    };
+
+    try {
+      await setDoc(doc(db, "users", user.uid, "emails", id), payload);
+      return payload;
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, path);
+    }
+  }, [user, refreshLocalOnly]);
 
   const deleteEmail = useCallback(async (id: string) => {
-    await LocalDB.deleteEmail(id);
-    await refreshAll();
-  }, [refreshAll]);
+    const target = emails.find((x) => x.id === id);
+    if (target) {
+      const trash = JSON.parse(localStorage.getItem("sm_trash_emails") || "[]");
+      trash.push(target);
+      localStorage.setItem("sm_trash_emails", JSON.stringify(trash));
+    }
 
-  // 4. Folder and Tags CRUD triggers
+    if (!user) {
+      await LocalDB.deleteEmail(id);
+      await refreshLocalOnly();
+      return;
+    }
+
+    const path = `users/${user.uid}/emails/${id}`;
+    try {
+      await deleteDoc(doc(db, "users", user.uid, "emails", id));
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, path);
+    }
+  }, [user, emails, refreshLocalOnly]);
+
+  // 7. Folder and Tags CRUD triggers
   const saveFolder = useCallback(async (f: Omit<Folder, "id" | "createdAt" | "userId"> & { id?: string; userId?: string }) => {
-    const payload = {
-      userId: "default-user",
-      ...f
+    if (!user) {
+      const saved = await LocalDB.saveFolder({ userId: "default-user", ...f } as any);
+      await refreshLocalOnly();
+      return saved;
+    }
+
+    const id = f.id || "f-" + Math.random().toString(36).substring(2, 9);
+    const path = `users/${user.uid}/folders/${id}`;
+    const payload: Folder = {
+      id,
+      userId: user.uid,
+      name: f.name,
+      parentId: f.parentId || null,
+      type: f.type || "bookmark",
+      createdAt: (f as any).createdAt || new Date().toISOString()
     };
-    const saved = await LocalDB.saveFolder(payload as any);
-    await refreshAll();
-    return saved;
-  }, [refreshAll]);
+
+    try {
+      await setDoc(doc(db, "users", user.uid, "folders", id), payload);
+      return payload;
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, path);
+    }
+  }, [user, refreshLocalOnly]);
 
   const saveTag = useCallback(async (t: Omit<Tag, "id" | "userId"> & { id?: string; userId?: string }) => {
-    const payload = {
-      userId: "default-user",
-      ...t
-    };
-    const saved = await LocalDB.saveTag(payload as any);
-    await refreshAll();
-    return saved;
-  }, [refreshAll]);
+    if (!user) {
+      const saved = await LocalDB.saveTag({ userId: "default-user", ...t } as any);
+      await refreshLocalOnly();
+      return saved;
+    }
 
-  // 5. Soft-Delete Trash Bin Management
+    const id = t.id || "t-" + Math.random().toString(36).substring(2, 9);
+    const path = `users/${user.uid}/tags/${id}`;
+    const payload: Tag = {
+      id,
+      userId: user.uid,
+      name: t.name,
+      color: t.color
+    };
+
+    try {
+      await setDoc(doc(db, "users", user.uid, "tags", id), payload);
+      return payload;
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, path);
+    }
+  }, [user, refreshLocalOnly]);
+
+  // 8. Soft-Delete Trash Bin Management (Synced or Local Fallback)
   const restoreBookmark = useCallback(async (id: string) => {
-    await LocalDB.restoreBookmark(id);
-    await refreshAll();
-  }, [refreshAll]);
+    const trash = JSON.parse(localStorage.getItem("sm_trash_bookmarks") || "[]");
+    const target = trash.find((x: Bookmark) => x.id === id);
+    if (target) {
+      await saveBookmark(target);
+      localStorage.setItem("sm_trash_bookmarks", JSON.stringify(trash.filter((x: Bookmark) => x.id !== id)));
+    }
+    await refreshLocalOnly();
+  }, [saveBookmark, refreshLocalOnly]);
 
   const restoreEmail = useCallback(async (id: string) => {
-    await LocalDB.restoreEmail(id);
-    await refreshAll();
-  }, [refreshAll]);
+    const trash = JSON.parse(localStorage.getItem("sm_trash_emails") || "[]");
+    const target = trash.find((x: EmailContact) => x.id === id);
+    if (target) {
+      await saveEmail(target);
+      localStorage.setItem("sm_trash_emails", JSON.stringify(trash.filter((x: EmailContact) => x.id !== id)));
+    }
+    await refreshLocalOnly();
+  }, [saveEmail, refreshLocalOnly]);
 
   const purgeBookmarkPermanently = useCallback(async (id: string) => {
-    await LocalDB.permDeleteBookmark(id);
-    await refreshAll();
-  }, [refreshAll]);
+    const trash = JSON.parse(localStorage.getItem("sm_trash_bookmarks") || "[]");
+    localStorage.setItem("sm_trash_bookmarks", JSON.stringify(trash.filter((x: Bookmark) => x.id !== id)));
+    await refreshLocalOnly();
+  }, [refreshLocalOnly]);
 
   const purgeEmailPermanently = useCallback(async (id: string) => {
-    await LocalDB.permDeleteEmail(id);
-    await refreshAll();
-  }, [refreshAll]);
+    const trash = JSON.parse(localStorage.getItem("sm_trash_emails") || "[]");
+    localStorage.setItem("sm_trash_emails", JSON.stringify(trash.filter((x: EmailContact) => x.id !== id)));
+    await refreshLocalOnly();
+  }, [refreshLocalOnly]);
 
   const clearTrashBin = useCallback(async () => {
-    await LocalDB.clearAllTrash();
-    await refreshAll();
-  }, [refreshAll]);
+    localStorage.removeItem("sm_trash_bookmarks");
+    localStorage.removeItem("sm_trash_emails");
+    await refreshLocalOnly();
+  }, [refreshLocalOnly]);
 
-  // 6. Record interaction touchpoints
+  // 9. Record interaction touchpoints
   const registerEmailTouchPoint = useCallback(async (id: string) => {
-    const list = await LocalDB.getEmails();
-    const contact = list.find((x) => x.id === id);
+    const contact = emails.find((x) => x.id === id);
     if (contact) {
       const updated = {
         ...contact,
         communicationCount: (contact.communicationCount || 0) + 1,
         lastContacted: new Date().toISOString()
       };
-      await LocalDB.saveEmail(updated);
-      await refreshAll();
+      await saveEmail(updated);
     }
-  }, [refreshAll]);
+  }, [emails, saveEmail]);
 
-  // 7. Audit System - Check links for response status
+  // 10. Audit System - Check links for response status
   const auditAllSavedWebsites = useCallback(async (): Promise<number> => {
-    const list = await LocalDB.getBookmarks();
     let brokenDiscovered = 0;
 
     const audited = await Promise.all(
-      list.map(async (bm) => {
+      bookmarks.map(async (bm) => {
         let isBroken = false;
-        // Simulated audit diagnostics rules (since true CORS heads aren't reliable from standard frames,
-        // we audit based on local extensions, dead keyword indicators, simulation placeholders, or random heuristics)
         if (
           bm.url.includes(".local") ||
           bm.url.includes("broken-link") ||
@@ -152,7 +468,6 @@ export function useWorkspace() {
         ) {
           isBroken = true;
         } else {
-          // Add a 5% mock probability scan for standard un-vetted bookmarks to show vitality warning indicators
           isBroken = bm.isBroken || Math.random() < 0.05;
         }
 
@@ -160,24 +475,22 @@ export function useWorkspace() {
           brokenDiscovered++;
         }
 
-        return {
+        const updatedModel = {
           ...bm,
           isBroken
         };
+        await saveBookmark(updatedModel);
+        return updatedModel;
       })
     );
 
-    // Persist all results
-    localStorage.setItem("sm_bookmarks", JSON.stringify(audited));
-    await refreshAll();
     return brokenDiscovered;
-  }, [refreshAll]);
+  }, [bookmarks, saveBookmark]);
 
-  // 8. Netscape HTML file Parser Ingester
+  // 11. Netscape HTML file Parser Ingester
   const importBookmarksHTML = useCallback(async (htmlText: string): Promise<number> => {
     let importedItemsCount = 0;
     try {
-      // Standard netscape layout anchors: <A HREF="url" ...>title</A>
       const anchorRegex = /<a\s+(?:[^>]*?\s+)?href="([^"]*)"[^>]*>(.*?)<\/a>/gi;
       let match;
       const bPayloads = [];
@@ -185,8 +498,6 @@ export function useWorkspace() {
       while ((match = anchorRegex.exec(htmlText)) !== null) {
         const urlStr = match[1];
         const titleStr = match[2] || "Imported Link";
-        
-        // Clean tags or inner text elements inside titles
         const cleanTitle = titleStr.replace(/<[^>]*>/g, "").trim();
 
         if (urlStr && urlStr.startsWith("http")) {
@@ -197,9 +508,7 @@ export function useWorkspace() {
         }
       }
 
-      // Convert arrays into actual system records with AI fallbacks
       for (const item of bPayloads) {
-        // Simple fast extraction
         let categoryVal = CategoryType.OTHER;
         if (item.url.includes("github") || item.url.includes("dev") || item.url.includes("stackoverflow")) {
           categoryVal = CategoryType.TECH;
@@ -209,8 +518,7 @@ export function useWorkspace() {
           categoryVal = CategoryType.STUDY;
         }
 
-        await LocalDB.saveBookmark({
-          userId: "default-user",
+        await saveBookmark({
           url: item.url,
           title: item.title,
           description: "Ingested via Netscape HTML browser bookmarks profile import.",
@@ -218,59 +526,47 @@ export function useWorkspace() {
           favorite: false,
           tags: ["imported", "browser-bookmark"],
           isBroken: false,
-          faviconUrl: `https://www.google.com/s2/favicons?domain=${new URL(item.url).hostname}&sz=64`
+          faviconUrl: `https://www.google.com/s2/favicons?domain=${new URL(item.url).hostname}&sz=64`,
+          userId: user?.uid || "default-user"
         });
         importedItemsCount++;
       }
-
-      await refreshAll();
     } catch (err) {
       console.error("Bookmarks parser failed:", err);
     }
     return importedItemsCount;
-  }, [refreshAll]);
+  }, [saveBookmark]);
 
-  // 9. AI Smart duplicate merging tool
+  // 12. AI Smart duplicate merging tool
   const mergeDuplicates = useCallback(async (): Promise<{ mergedBookmarks: number; mergedEmails: number }> => {
-    const allB = await LocalDB.getBookmarks();
-    const allE = await LocalDB.getEmails();
-
     let mergedBCount = 0;
     let mergedECount = 0;
 
-    // --- Bookmarks Duplication Purge (by URL) ---
+    // --- Bookmarks Duplication Purge ---
     const seenUrls: Record<string, Bookmark> = {};
-    const bToKeep: Bookmark[] = [];
-    const bToMoveTrash: Bookmark[] = [];
-
-    for (const b of allB) {
-      const normalizedUrl = b.url.toLowerCase().replace(/\/$/, ""); // Strip trailing slash for consistency
+    for (const b of bookmarks) {
+      const normalizedUrl = b.url.toLowerCase().replace(/\/$/, "");
       if (!seenUrls[normalizedUrl]) {
         seenUrls[normalizedUrl] = b;
-        bToKeep.push(b);
       } else {
-        // Consolidate characteristics
         const original = seenUrls[normalizedUrl];
         original.tags = Array.from(new Set([...original.tags, ...b.tags]));
         original.description = original.description || b.description;
         original.favorite = original.favorite || b.favorite;
-        bToMoveTrash.push(b);
+        
+        await saveBookmark(original);
+        await deleteBookmark(b.id);
         mergedBCount++;
       }
     }
 
-    // --- Emails Duplication Purge (by Email Address) ---
+    // --- Emails Duplication Purge ---
     const seenEmails: Record<string, EmailContact> = {};
-    const eToKeep: EmailContact[] = [];
-    const eToMoveTrash: EmailContact[] = [];
-
-    for (const e of allE) {
+    for (const e of emails) {
       const normalizedMail = e.email.toLowerCase().trim();
       if (!seenEmails[normalizedMail]) {
         seenEmails[normalizedMail] = e;
-        eToKeep.push(e);
       } else {
-        // Consolidate properties
         const original = seenEmails[normalizedMail];
         original.tags = Array.from(new Set([...original.tags, ...e.tags]));
         original.notes = original.notes ? `${original.notes}\n${e.notes || ""}` : e.notes;
@@ -279,39 +575,61 @@ export function useWorkspace() {
         if (e.priority === PriorityType.HIGH) {
           original.priority = PriorityType.HIGH;
         }
-        eToMoveTrash.push(e);
+
+        await saveEmail(original);
+        await deleteEmail(e.id);
         mergedECount++;
       }
     }
 
-    // Persist Kept Collections
-    localStorage.setItem("sm_bookmarks", JSON.stringify(bToKeep));
-    localStorage.setItem("sm_emails", JSON.stringify(eToKeep));
-
-    // Consolidate Trash Collections
-    const currentTrashB = JSON.parse(localStorage.getItem("sm_trash_bookmarks") || "[]");
-    const currentTrashE = JSON.parse(localStorage.getItem("sm_trash_emails") || "[]");
-
-    localStorage.setItem("sm_trash_bookmarks", JSON.stringify([...currentTrashB, ...bToMoveTrash]));
-    localStorage.setItem("sm_trash_emails", JSON.stringify([...currentTrashE, ...eToMoveTrash]));
-
-    await refreshAll();
     return {
       mergedBookmarks: mergedBCount,
       mergedEmails: mergedECount
     };
-  }, [refreshAll]);
+  }, [bookmarks, emails, saveBookmark, deleteBookmark, saveEmail, deleteEmail]);
 
   const savePrompt = useCallback(async (p: Omit<AIPrompt, "id" | "createdAt"> & { id?: string }) => {
-    const saved = await LocalDB.savePrompt(p);
-    await refreshAll();
-    return saved;
-  }, [refreshAll]);
+    if (!user) {
+      const saved = await LocalDB.savePrompt(p);
+      await refreshLocalOnly();
+      return saved;
+    }
+
+    const id = p.id || "p-" + Math.random().toString(36).substring(2, 9);
+    const path = `users/${user.uid}/prompts/${id}`;
+    const payload: AIPrompt = {
+      id,
+      titleAr: p.titleAr,
+      titleEn: p.titleEn,
+      promptText: p.promptText,
+      targetProvider: p.targetProvider,
+      categoryAr: p.categoryAr,
+      categoryEn: p.categoryEn,
+      createdAt: (p as any).createdAt || new Date().toISOString()
+    };
+
+    try {
+      await setDoc(doc(db, "users", user.uid, "prompts", id), payload);
+      return payload;
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, path);
+    }
+  }, [user, refreshLocalOnly]);
 
   const deletePrompt = useCallback(async (id: string) => {
-    await LocalDB.deletePrompt(id);
-    await refreshAll();
-  }, [refreshAll]);
+    if (!user) {
+      await LocalDB.deletePrompt(id);
+      await refreshLocalOnly();
+      return;
+    }
+
+    const path = `users/${user.uid}/prompts/${id}`;
+    try {
+      await deleteDoc(doc(db, "users", user.uid, "prompts", id));
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, path);
+    }
+  }, [user, refreshLocalOnly]);
 
   return {
     bookmarks,

@@ -1,0 +1,146 @@
+{
+  "entities": {
+    "User": {
+      "title": "User",
+      "description": "User profile entity",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "description": "The unique user identifier matching their auth UID" },
+        "email": { "type": "string", "description": "The user's registered email address" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "email", "createdAt"]
+    },
+    "Bookmark": {
+      "title": "Bookmark",
+      "description": "A bookmarked URL saved by the user with tags, categorizations, and validation states",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "userId": { "type": "string" },
+        "url": { "type": "string" },
+        "title": { "type": "string" },
+        "description": { "type": "string" },
+        "category": { "type": "string", "enum": ["WORK", "STUDY", "TECH", "ENTERTAINMENT", "OTHER"] },
+        "tags": { "type": "array" },
+        "favorite": { "type": "boolean" },
+        "folderId": { "type": "string" },
+        "isBroken": { "type": "boolean" },
+        "faviconUrl": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "url", "title", "description", "category", "tags", "favorite", "createdAt", "updatedAt"]
+    },
+    "EmailContact": {
+      "title": "EmailContact",
+      "description": "An email contact saved by the user, with domain safety audits, notes, and prioritizations",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "userId": { "type": "string" },
+        "email": { "type": "string" },
+        "name": { "type": "string" },
+        "domain": { "type": "string" },
+        "company": { "type": "string" },
+        "category": { "type": "string", "enum": ["WORK", "STUDY", "TECH", "ENTERTAINMENT", "OTHER"] },
+        "tags": { "type": "array" },
+        "favorite": { "type": "boolean" },
+        "priority": { "type": "string", "enum": ["high", "medium", "low"] },
+        "folderId": { "type": "string" },
+        "notes": { "type": "string" },
+        "lastContacted": { "type": "string" },
+        "communicationCount": { "type": "number" },
+        "verified": { "type": "boolean" },
+        "isDisposable": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "email", "domain", "category", "tags", "favorite", "priority", "communicationCount", "verified", "isDisposable", "createdAt", "updatedAt"]
+    },
+    "Folder": {
+      "title": "Folder",
+      "description": "Folders for grouping bookmarks and emails",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "userId": { "type": "string" },
+        "name": { "type": "string" },
+        "parentId": { "type": "string" },
+        "type": { "type": "string", "enum": ["bookmark", "email", "all"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "name", "type", "createdAt"]
+    },
+    "Tag": {
+      "title": "Tag",
+      "description": "Tags stored under a user profile",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "userId": { "type": "string" },
+        "name": { "type": "string" },
+        "color": { "type": "string" }
+      },
+      "required": ["id", "userId", "name", "color"]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "Historical chat conversation lines with AI",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "role": { "type": "string", "enum": ["user", "assistant"] },
+        "content": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "role", "content", "createdAt"]
+    },
+    "AIPrompt": {
+      "title": "AIPrompt",
+      "description": "Saved AI engineering prompts",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "titleAr": { "type": "string" },
+        "titleEn": { "type": "string" },
+        "promptText": { "type": "string" },
+        "targetProvider": { "type": "string" },
+        "categoryAr": { "type": "string" },
+        "categoryEn": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "titleAr", "titleEn", "promptText", "targetProvider", "categoryAr", "categoryEn", "createdAt"]
+    }
+  },
+  "firestore": {
+    "users/{userId}": {
+      "schema": { "$ref": "User" },
+      "description": "User profile records location"
+    },
+    "users/{userId}/bookmarks/{bookmarkId}": {
+      "schema": { "$ref": "Bookmark" },
+      "description": "Bookmarks catalog subcollection"
+    },
+    "users/{userId}/emails/{emailId}": {
+      "schema": { "$ref": "EmailContact" },
+      "description": "Email contacts directory subcollection"
+    },
+    "users/{userId}/folders/{folderId}": {
+      "schema": { "$ref": "Folder" },
+      "description": "Folders directory subcollection"
+    },
+    "users/{userId}/tags/{tagId}": {
+      "schema": { "$ref": "Tag" },
+      "description": "Tags palette subcollection"
+    },
+    "users/{userId}/chats/{chatId}": {
+      "schema": { "$ref": "ChatMessage" },
+      "description": "Chat log lines for assistant conversation history"
+    },
+    "users/{userId}/prompts/{promptId}": {
+      "schema": { "$ref": "AIPrompt" },
+      "description": "Saved prompts engineering subcollection"
+    }
+  }
+}

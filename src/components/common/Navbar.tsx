@@ -6,7 +6,8 @@
 import React from "react";
 import { useLanguage } from "../../contexts/LanguageContext";
 import { useTheme } from "../../contexts/ThemeContext";
-import { BookMarked, Mail, Sun, Moon, Languages } from "lucide-react";
+import { useFirebase } from "../../contexts/FirebaseContext";
+import { BookMarked, Mail, Sun, Moon, Languages, Cloud, CloudOff, LogOut } from "lucide-react";
 
 interface NavbarProps {
   bookmarksCount: number;
@@ -16,6 +17,7 @@ interface NavbarProps {
 export function Navbar({ bookmarksCount, emailsCount }: NavbarProps) {
   const { language, setLanguage, t } = useLanguage();
   const { theme, setTheme } = useTheme();
+  const { user, loadingAuth, signInWithGoogle, signOutUser } = useFirebase();
 
   return (
     <nav
@@ -76,6 +78,55 @@ export function Navbar({ bookmarksCount, emailsCount }: NavbarProps) {
               <Moon className="h-4.5 w-4.5" />
             )}
           </button>
+
+          {/* Firebase Authentication Sync Block */}
+          {!loadingAuth && (
+            <div className="flex items-center gap-2 border-l border-gray-200 dark:border-gray-800 pl-2 rtl:border-l-0 rtl:border-r rtl:pl-0 rtl:pr-2">
+              {user ? (
+                <div className="flex items-center gap-2" id="navbar_auth_user_box">
+                  {user.photoURL ? (
+                    <img 
+                      src={user.photoURL} 
+                      alt={user.displayName || "User"} 
+                      className="h-7 w-7 rounded-full border border-indigo-500/50"
+                      referrerPolicy="no-referrer"
+                    />
+                  ) : (
+                    <div className="h-7 w-7 rounded-full bg-indigo-100 dark:bg-indigo-950 flex items-center justify-center text-xs text-indigo-600 font-bold border border-indigo-500/25">
+                      {user.email?.charAt(0).toUpperCase() || "U"}
+                    </div>
+                  )}
+                  <div className="hidden md:flex flex-col text-right rtl:text-right" id="navbar_auth_user_details">
+                    <span className="text-[11px] font-bold text-gray-750 dark:text-gray-200 leading-tight block truncate max-w-[124px]">
+                      {user.displayName || user.email?.split("@")[0]}
+                    </span>
+                    <span className="text-[9px] text-emerald-600 dark:text-emerald-400 font-semibold flex items-center gap-0.5 leading-none">
+                      <Cloud className="h-2.5 w-2.5 shrink-0" />
+                      <span>{language === "ar" ? "متصل بالسحابة" : "Cloud Active"}</span>
+                    </span>
+                  </div>
+                  <button
+                    id="navbar_logout_btn"
+                    onClick={signOutUser}
+                    className="p-1.5 rounded-lg text-gray-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/20 transition cursor-pointer"
+                    title={language === "ar" ? "تسجيل الخروج" : "Sign Out"}
+                  >
+                    <LogOut className="h-4 w-4" />
+                  </button>
+                </div>
+              ) : (
+                <button
+                  id="navbar_login_btn"
+                  onClick={signInWithGoogle}
+                  className="px-3.5 py-1.5 bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/40 dark:hover:bg-indigo-900/40 text-indigo-600 dark:text-indigo-400 rounded-xl text-xs font-bold border border-indigo-200/55 dark:border-indigo-900/50 flex items-center gap-1.5 cursor-pointer transition"
+                  title={language === "ar" ? "مزامنة سحابية باستخدام جوجل" : "Cloud Sync via Google"}
+                >
+                  <CloudOff className="h-4 w-4 text-gray-400 animate-pulse" />
+                  <span>{language === "ar" ? "ربط السحابة" : "Cloud Sync"}</span>
+                </button>
+              )}
+            </div>
+          )}
         </div>
       </div>
     </nav>

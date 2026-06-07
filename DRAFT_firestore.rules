@@ -1,0 +1,175 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    
+    // Global Safety Net (Pillar 1)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Primitive Definitions (Pillar 3)
+    function isValidId(id) {
+      return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isUserVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    // Entity Schemas (Pillar 2)
+    function isValidUser(data) {
+      return data.keys().hasAll(['id', 'email', 'createdAt']) &&
+             data.keys().size() == 3 &&
+             data.id is string && data.id.size() <= 128 &&
+             data.email is string && data.email.size() <= 256 &&
+             data.createdAt is string && data.createdAt.size() <= 100;
+    }
+
+    function isValidBookmark(data) {
+      return data.keys().hasAll(['id', 'userId', 'url', 'title', 'description', 'category', 'tags', 'favorite', 'createdAt', 'updatedAt']) &&
+             data.id is string && data.id.size() <= 128 &&
+             data.userId is string && data.userId.size() <= 128 &&
+             data.url is string && data.url.size() <= 2048 &&
+             data.title is string && data.title.size() <= 512 &&
+             data.description is string && data.description.size() <= 4096 &&
+             data.category is string && (data.category == 'WORK' || data.category == 'STUDY' || data.category == 'TECH' || data.category == 'ENTERTAINMENT' || data.category == 'OTHER') &&
+             data.tags is list && data.tags.size() <= 50 &&
+             data.favorite is bool &&
+             data.createdAt is string && data.createdAt.size() <= 100 &&
+             data.updatedAt is string && data.updatedAt.size() <= 100 &&
+             (!data.keys().hasAny(['folderId']) || data.folderId is string && data.folderId.size() <= 128) &&
+             (!data.keys().hasAny(['isBroken']) || data.isBroken is bool) &&
+             (!data.keys().hasAny(['faviconUrl']) || (data.faviconUrl is string && data.faviconUrl.size() <= 2048));
+    }
+
+    function isValidEmailContact(data) {
+      return data.keys().hasAll(['id', 'userId', 'email', 'domain', 'category', 'tags', 'favorite', 'priority', 'communicationCount', 'verified', 'isDisposable', 'createdAt', 'updatedAt']) &&
+             data.id is string && data.id.size() <= 128 &&
+             data.userId is string && data.userId.size() <= 128 &&
+             data.email is string && data.email.size() <= 256 &&
+             data.domain is string && data.domain.size() <= 128 &&
+             data.category is string && (data.category == 'WORK' || data.category == 'STUDY' || data.category == 'TECH' || data.category == 'ENTERTAINMENT' || data.category == 'OTHER') &&
+             data.tags is list && data.tags.size() <= 50 &&
+             data.favorite is bool &&
+             data.priority is string && (data.priority == 'high' || data.priority == 'medium' || data.priority == 'low') &&
+             data.communicationCount is int &&
+             data.verified is bool &&
+             data.isDisposable is bool &&
+             data.createdAt is string && data.createdAt.size() <= 100 &&
+             data.updatedAt is string && data.updatedAt.size() <= 100 &&
+             (!data.keys().hasAny(['name']) || data.name is string && data.name.size() <= 128) &&
+             (!data.keys().hasAny(['company']) || data.company is string && data.company.size() <= 128) &&
+             (!data.keys().hasAny(['folderId']) || data.folderId is string && data.folderId.size() <= 128) &&
+             (!data.keys().hasAny(['notes']) || data.notes is string && data.notes.size() <= 4096) &&
+             (!data.keys().hasAny(['lastContacted']) || data.lastContacted is string && data.lastContacted.size() <= 100);
+    }
+
+    function isValidFolder(data) {
+      return data.keys().hasAll(['id', 'userId', 'name', 'type', 'createdAt']) &&
+             data.id is string && data.id.size() <= 128 &&
+             data.userId is string && data.userId.size() <= 128 &&
+             data.name is string && data.name.size() <= 256 &&
+             data.type is string && (data.type == 'bookmark' || data.type == 'email' || data.type == 'all') &&
+             data.createdAt is string && data.createdAt.size() <= 100 &&
+             (!data.keys().hasAny(['parentId']) || data.parentId == null || data.parentId is string && data.parentId.size() <= 128);
+    }
+
+    function isValidTag(data) {
+      return data.keys().hasAll(['id', 'userId', 'name', 'color']) &&
+             data.keys().size() == 4 &&
+             data.id is string && data.id.size() <= 128 &&
+             data.userId is string && data.userId.size() <= 128 &&
+             data.name is string && data.name.size() <= 128 &&
+             data.color is string && data.color.size() <= 128;
+    }
+
+    function isValidChatMessage(data) {
+      return data.keys().hasAll(['id', 'role', 'content', 'createdAt']) &&
+             data.keys().size() == 4 &&
+             data.id is string && data.id.size() <= 128 &&
+             data.role is string && (data.role == 'user' || data.role == 'assistant') &&
+             data.content is string && data.content.size() <= 10000 &&
+             data.createdAt is string && data.createdAt.size() <= 100;
+    }
+
+    function isValidAIPrompt(data) {
+      return data.keys().hasAll(['id', 'titleAr', 'titleEn', 'promptText', 'targetProvider', 'categoryAr', 'categoryEn', 'createdAt']) &&
+             data.keys().size() == 8 &&
+             data.id is string && data.id.size() <= 128 &&
+             data.titleAr is string && data.titleAr.size() <= 512 &&
+             data.titleEn is string && data.titleEn.size() <= 512 &&
+             data.promptText is string && data.promptText.size() <= 10000 &&
+             data.targetProvider is string && data.targetProvider.size() <= 128 &&
+             data.categoryAr is string && data.categoryAr.size() <= 128 &&
+             data.categoryEn is string && data.categoryEn.size() <= 128 &&
+             data.createdAt is string && data.createdAt.size() <= 100;
+    }
+
+    // Matches for Registered Users Subtrees (Pillar 6, 8)
+    match /users/{userId} {
+      allow get: if isOwner(userId);
+      allow create: if isOwner(userId) && isUserVerified() && isValidUser(incoming());
+      allow update: if isOwner(userId) && isUserVerified() && isValidUser(incoming()) && incoming().id == existing().id && incoming().createdAt == existing().createdAt;
+      allow delete: if false; // User document cannot be deleted via client SDK
+
+      // Subcollections
+      match /bookmarks/{bookmarkId} {
+        allow get, list: if isOwner(userId);
+        allow create: if isOwner(userId) && isUserVerified() && isValidBookmark(incoming()) && incoming().userId == userId && isValidId(bookmarkId);
+        allow update: if isOwner(userId) && isUserVerified() && isValidBookmark(incoming()) && incoming().id == existing().id && incoming().userId == existing().userId && incoming().createdAt == existing().createdAt && incoming().userId == userId && isValidId(bookmarkId);
+        allow delete: if isOwner(userId) && isUserVerified() && isValidId(bookmarkId);
+      }
+
+      match /emails/{emailId} {
+        allow get, list: if isOwner(userId);
+        allow create: if isOwner(userId) && isUserVerified() && isValidEmailContact(incoming()) && incoming().userId == userId && isValidId(emailId);
+        allow update: if isOwner(userId) && isUserVerified() && isValidEmailContact(incoming()) && incoming().id == existing().id && incoming().userId == existing().userId && incoming().createdAt == existing().createdAt && incoming().userId == userId && isValidId(emailId);
+        allow delete: if isOwner(userId) && isUserVerified() && isValidId(emailId);
+      }
+
+      match /folders/{folderId} {
+        allow get, list: if isOwner(userId);
+        allow create: if isOwner(userId) && isUserVerified() && isValidFolder(incoming()) && incoming().userId == userId && isValidId(folderId);
+        allow update: if isOwner(userId) && isUserVerified() && isValidFolder(incoming()) && incoming().id == existing().id && incoming().userId == existing().userId && incoming().createdAt == existing().createdAt && incoming().userId == userId && isValidId(folderId);
+        allow delete: if isOwner(userId) && isUserVerified() && isValidId(folderId);
+      }
+
+      match /tags/{tagId} {
+        allow get, list: if isOwner(userId);
+        allow create: if isOwner(userId) && isUserVerified() && isValidTag(incoming()) && incoming().userId == userId && isValidId(tagId);
+        allow update: if isOwner(userId) && isUserVerified() && isValidTag(incoming()) && incoming().id == existing().id && incoming().userId == existing().userId && incoming().userId == userId && isValidId(tagId);
+        allow delete: if isOwner(userId) && isUserVerified() && isValidId(tagId);
+      }
+
+      match /chats/{chatId} {
+        allow get, list: if isOwner(userId);
+        allow create: if isOwner(userId) && isUserVerified() && isValidChatMessage(incoming()) && isValidId(chatId);
+        allow update: if false; // Chat history is read-only / delete-only
+        allow delete: if isOwner(userId) && isUserVerified() && isValidId(chatId);
+      }
+
+      match /prompts/{promptId} {
+        allow get, list: if isOwner(userId);
+        allow create: if isOwner(userId) && isUserVerified() && isValidAIPrompt(incoming()) && isValidId(promptId);
+        allow update: if isOwner(userId) && isUserVerified() && isValidAIPrompt(incoming()) && incoming().id == existing().id && incoming().createdAt == existing().createdAt && isValidId(promptId);
+        allow delete: if isOwner(userId) && isUserVerified() && isValidId(promptId);
+      }
+    }
+  }
+}

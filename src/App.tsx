@@ -6,6 +6,7 @@
 import React, { useState, useEffect, useCallback } from "react";
 import { ThemeProvider, useTheme } from "./contexts/ThemeContext";
 import { LanguageProvider, useLanguage } from "./contexts/LanguageContext";
+import { FirebaseProvider } from "./contexts/FirebaseContext";
 import { useWorkspace } from "./hooks/useWorkspace";
 import { Navbar } from "./components/common/Navbar";
 import { Sidebar } from "./components/common/Sidebar";
@@ -719,10 +720,12 @@ function WorkspaceApp() {
 
 export default function App() {
   return (
-    <ThemeProvider>
-      <LanguageProvider>
-        <WorkspaceApp />
-      </LanguageProvider>
-    </ThemeProvider>
+    <FirebaseProvider>
+      <ThemeProvider>
+        <LanguageProvider>
+          <WorkspaceApp />
+        </LanguageProvider>
+      </ThemeProvider>
+    </FirebaseProvider>
   );
 }
