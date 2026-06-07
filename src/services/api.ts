@@ -111,7 +111,7 @@ export class AIService {
   }
 
   // 4. Conversational Chat message channel
-  static async sendChatMessage(messages: { role: string; content: string }[], bookmarks: Bookmark[], emails: EmailContact[], language: string = "ar", model: string = "gemini"): Promise<{ text: string; action?: string }> {
+  static async sendChatMessage(messages: { role: string; content: string }[], bookmarks: Bookmark[], emails: EmailContact[], language: string = "ar", model: string = "gemini"): Promise<{ text: string; action?: string; payload?: any }> {
     try {
       const response = await fetch("/api/gemini/chat", {
         method: "POST",

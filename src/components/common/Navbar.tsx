@@ -97,12 +97,12 @@ export function Navbar({ bookmarksCount, emailsCount }: NavbarProps) {
                     </div>
                   )}
                   <div className="hidden md:flex flex-col text-right rtl:text-right" id="navbar_auth_user_details">
-                    <span className="text-[11px] font-bold text-gray-750 dark:text-gray-200 leading-tight block truncate max-w-[124px]">
-                      {user.displayName || user.email?.split("@")[0]}
+                    <span className="text-[10px] font-bold text-gray-900 dark:text-white leading-tight block truncate max-w-[160px]" title={user.email || ""}>
+                      {user.email || user.displayName}
                     </span>
-                    <span className="text-[9px] text-emerald-600 dark:text-emerald-400 font-semibold flex items-center gap-0.5 leading-none">
-                      <Cloud className="h-2.5 w-2.5 shrink-0" />
-                      <span>{language === "ar" ? "متصل بالسحابة" : "Cloud Active"}</span>
+                    <span className="text-[9px] text-emerald-600 dark:text-emerald-400 font-semibold flex items-center gap-1 leading-none mt-1">
+                      <div className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse shrink-0" />
+                      <span>{language === "ar" ? "قاعدة بيانات مستقلة مخصصة" : "Independent Database Active"}</span>
                     </span>
                   </div>
                   <button

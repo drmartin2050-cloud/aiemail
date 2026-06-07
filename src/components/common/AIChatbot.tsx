@@ -14,9 +14,18 @@ interface AIChatbotProps {
   emails: EmailContact[];
   refreshAll: () => Promise<void>;
   mergeDuplicates: () => Promise<{ mergedBookmarks: number; mergedEmails: number }>;
+  onSaveBookmark?: (b: any) => Promise<any>;
+  onSaveEmail?: (e: any) => Promise<any>;
 }
 
-export function AIChatbot({ bookmarks, emails, refreshAll, mergeDuplicates }: AIChatbotProps) {
+export function AIChatbot({ 
+  bookmarks, 
+  emails, 
+  refreshAll, 
+  mergeDuplicates,
+  onSaveBookmark,
+  onSaveEmail
+}: AIChatbotProps) {
   const { t, language } = useLanguage();
   const [isOpen, setIsOpen] = useState(false);
   const [selectedModel, setSelectedModel] = useState<string>(() => {
@@ -98,6 +107,59 @@ export function AIChatbot({ bookmarks, emails, refreshAll, mergeDuplicates }: AI
             : `✅ Duplicate merging completed successfully!
                - Bookmarks Consolidated: **${results.mergedBookmarks}** duplicate links removed.
                - Email Contacts Cleaned: **${results.mergedEmails}** throwaway nodes merged.`,
+          createdAt: new Date().toISOString()
+        };
+        setMessages((prev) => [...prev, actionDoneMessage]);
+      } else if (reply.action === "save-bookmark" && reply.payload && onSaveBookmark) {
+        setLoading(true);
+        let hostname = "example.com";
+        try {
+          hostname = new URL(reply.payload.url).hostname;
+        } catch {}
+        const faviconUrl = `https://www.google.com/s2/favicons?domain=${hostname}&sz=128`;
+        await onSaveBookmark({
+          ...reply.payload,
+          faviconUrl,
+          isBroken: false,
+          favorite: false,
+          createdAt: new Date().toISOString()
+        });
+        await refreshAll();
+        const actionDoneMessage: ChatMessage = {
+          id: Math.random().toString(36).substring(3),
+          role: "assistant",
+          content: language === "ar"
+            ? `✅ تم بنجاح حفظ موقع الويب بالذكاء الاصطناعي!
+               - الاسم: **${reply.payload.title}**
+               - الرابط: ${reply.payload.url}
+               - التصنيف: **${reply.payload.category || 'OTHER'}**`
+            : `✅ Bookmark successfully saved via AI!
+               - Title: **${reply.payload.title}**
+               - Link: ${reply.payload.url}
+               - Category: **${reply.payload.category || 'OTHER'}**`,
+          createdAt: new Date().toISOString()
+        };
+        setMessages((prev) => [...prev, actionDoneMessage]);
+      } else if (reply.action === "save-email" && reply.payload && onSaveEmail) {
+        setLoading(true);
+        await onSaveEmail({
+          ...reply.payload,
+          priority: false,
+          createdAt: new Date().toISOString()
+        });
+        await refreshAll();
+        const actionDoneMessage: ChatMessage = {
+          id: Math.random().toString(36).substring(3),
+          role: "assistant",
+          content: language === "ar"
+            ? `✅ تم بنجاح حفظ جهة الاتصال بالذكاء الاصطناعي!
+               - الاسم: **${reply.payload.name || reply.payload.email}**
+               - البريد الإلكتروني: ${reply.payload.email}
+               - الشركة: **${reply.payload.company || 'غير محددة'}**`
+            : `✅ Email contact successfully indexed via AI!
+               - Name: **${reply.payload.name || reply.payload.email}**
+               - Email: ${reply.payload.email}
+               - Company: **${reply.payload.company || 'Unspecified'}**`,
           createdAt: new Date().toISOString()
         };
         setMessages((prev) => [...prev, actionDoneMessage]);

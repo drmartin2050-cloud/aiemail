@@ -149,9 +149,10 @@ export function BookmarkCard({
                 target="_blank"
                 rel="noopener noreferrer"
                 onClick={(e) => isPreview && e.preventDefault()}
-                className="text-xs font-mono text-gray-450 hover:text-indigo-600 dark:hover:text-indigo-400 hover:underline flex items-center gap-1 mt-0.5"
+                className="text-xs font-mono text-indigo-600 dark:text-indigo-400 hover:text-indigo-700 dark:hover:text-indigo-300 hover:underline flex items-center gap-1 mt-1 break-all"
+                title={bookmark.url || ""}
               >
-                <span className="truncate max-w-[150px]">{bookmark.url || "example.com"}</span>
+                <span>{bookmark.url || "example.com"}</span>
                 <ExternalLink className="h-3 w-3 shrink-0" />
               </a>
             </div>
@@ -216,59 +217,77 @@ export function BookmarkCard({
 
         {/* Action button strip (only if not preview) */}
         {!isPreview && (
-          <div className="flex items-center justify-end gap-1.5" id={`bookmark_card_actions_${bookmark.id}`}>
-            {/* Folders Action Native Overlay */}
-            <div className="relative group/folder" id={`bookmark_folder_sel_wrap_${bookmark.id}`}>
-              <button
-                id={`btn_folder_select_${bookmark.id}`}
-                type="button"
-                className="p-1.5 rounded-lg border border-gray-100 dark:border-gray-805 text-gray-500 hover:text-indigo-600 dark:hover:text-indigo-400 hover:bg-gray-50 dark:hover:bg-gray-800 transition cursor-pointer flex items-center justify-center"
-                title={language === "ar" ? "نقل إلى ملف" : "Move to folder"}
+          <div className="flex items-center justify-between gap-1.5 mt-2 pt-1" id={`bookmark_card_actions_${bookmark.id}`}>
+            {bookmark.url ? (
+              <a
+                id={`btn_visit_direct_${bookmark.id}`}
+                href={bookmark.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="px-3 py-1.5 text-[11px] font-sans font-bold bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/40 dark:hover:bg-indigo-950/70 text-indigo-700 dark:text-indigo-400 rounded-xl border border-indigo-100/30 dark:border-indigo-950/50 transition flex items-center gap-1 select-none shrink-0 cursor-pointer"
+                title={language === "ar" ? "زيارة الموقع الرابط السريع" : "Visit URL"}
               >
-                <FolderPlus className="h-3.5 w-3.5" />
-              </button>
-              <select
-                id={`folder_select_native_${bookmark.id}`}
-                value={bookmark.folderId || ""}
-                onChange={(e) => {
-                  const val = e.target.value;
-                  if (onMoveToFolder) {
-                    onMoveToFolder(bookmark.id, "bookmark", val || null);
-                  }
-                }}
-                className="absolute inset-0 opacity-0 cursor-pointer w-full h-full"
-              >
-                <option value="" className="text-gray-900 bg-white dark:bg-gray-900">{t("noFolder")}</option>
-                {folders
-                  ?.filter((f) => f.type === "bookmark" || f.type === "all")
-                  .map((f) => (
-                    <option key={f.id} value={f.id} className="text-gray-900 bg-white dark:bg-gray-900">
-                      {f.name}
-                    </option>
-                  ))}
-              </select>
-            </div>
+                <ExternalLink className="h-3.5 w-3.5" />
+                <span>{language === "ar" ? "زيارة الموقع" : "Visit site"}</span>
+              </a>
+            ) : (
+              <div />
+            )}
 
-            {onEdit && (
-              <button
-                id={`btn_edit_bookmark_${bookmark.id}`}
-                onClick={() => onEdit(bookmark)}
-                className="p-1.5 rounded-lg border border-gray-100 dark:border-gray-805 text-gray-450 hover:text-indigo-600 dark:hover:text-indigo-400 hover:bg-gray-50 dark:hover:bg-gray-800 transition cursor-pointer"
-                title={t("edit")}
-              >
-                <Edit className="h-3.5 w-3.5" />
-              </button>
-            )}
-            {onDelete && (
-              <button
-                id={`btn_delete_bookmark_${bookmark.id}`}
-                onClick={() => onDelete(bookmark.id)}
-                className="p-1.5 rounded-lg border border-gray-100 dark:border-gray-805 text-gray-450 hover:text-rose-600 dark:hover:text-rose-455 hover:bg-gray-50 dark:hover:bg-gray-800 transition cursor-pointer"
-                title={t("delete")}
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-              </button>
-            )}
+            <div className="flex items-center gap-1.5">
+              {/* Folders Action Native Overlay */}
+              <div className="relative group/folder" id={`bookmark_folder_sel_wrap_${bookmark.id}`}>
+                <button
+                  id={`btn_folder_select_${bookmark.id}`}
+                  type="button"
+                  className="p-1.5 rounded-lg border border-gray-100 dark:border-gray-805 text-gray-500 hover:text-indigo-600 dark:hover:text-indigo-400 hover:bg-gray-50 dark:hover:bg-gray-800 transition cursor-pointer flex items-center justify-center"
+                  title={language === "ar" ? "نقل إلى ملف" : "Move to folder"}
+                >
+                  <FolderPlus className="h-3.5 w-3.5" />
+                </button>
+                <select
+                  id={`folder_select_native_${bookmark.id}`}
+                  value={bookmark.folderId || ""}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    if (onMoveToFolder) {
+                      onMoveToFolder(bookmark.id, "bookmark", val || null);
+                    }
+                  }}
+                  className="absolute inset-0 opacity-0 cursor-pointer w-full h-full"
+                >
+                  <option value="" className="text-gray-900 bg-white dark:bg-gray-900">{t("noFolder")}</option>
+                  {folders
+                    ?.filter((f) => f.type === "bookmark" || f.type === "all")
+                    .map((f) => (
+                      <option key={f.id} value={f.id} className="text-gray-900 bg-white dark:bg-gray-900">
+                        {f.name}
+                      </option>
+                    ))}
+                </select>
+              </div>
+
+              {onEdit && (
+                <button
+                  id={`btn_edit_bookmark_${bookmark.id}`}
+                  onClick={() => onEdit(bookmark)}
+                  className="p-1.5 rounded-lg border border-gray-100 dark:border-gray-805 text-gray-450 hover:text-indigo-600 dark:hover:text-indigo-400 hover:bg-gray-50 dark:hover:bg-gray-800 transition cursor-pointer"
+                  title={t("edit")}
+                >
+                  <Edit className="h-3.5 w-3.5" />
+                </button>
+              )}
+              {onDelete && (
+                <button
+                  id={`btn_delete_bookmark_${bookmark.id}`}
+                  onClick={() => onDelete(bookmark.id)}
+                  className="p-1.5 rounded-lg border border-gray-100 dark:border-gray-805 text-gray-450 hover:text-rose-600 dark:hover:text-rose-455 hover:bg-gray-50 dark:hover:bg-gray-800 transition cursor-pointer"
+                  title={t("delete")}
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
           </div>
         )}
       </div>

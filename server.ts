@@ -217,45 +217,124 @@ app.post("/api/gemini/chat", async (req: Request, res: Response): Promise<void> 
   else if (model === "openai") modelLabel = "OpenAI ChatGPT-4o";
   else if (model === "chatgpt") modelLabel = "ChatGPT Classic (OpenAI)";
 
-  // System context parameters
-  const bSummary = bookmarks.map((b: any) => `- ${b.title || "Untitled"}: URL: ${b.url}, Cat: ${b.category}, Tags: ${b.tags.join(",")}, Far: ${b.favorite}, ID: ${b.id}`).join("\n");
-  const eSummary = emails.map((e: any) => `- ${e.name || "NoName"}: Mail: ${e.email}, Comp: ${e.company || "None"}, Priority: ${e.priority}, ID: ${e.id}`).join("\n");
+  const lastUserMessageObj = messages[messages.length - 1];
+  const lastUserMsg = (lastUserMessageObj?.content || "").trim();
+  const lowerMsg = lastUserMsg.toLowerCase();
 
+  // Offline or unconfigured fallback parsing
   if (!ai) {
-    const lastUserM = messages[messages.length - 1].content.toLowerCase();
     let reply = "";
+    let action = "none";
+    let payload: any = null;
 
     if (language === "ar") {
-      reply = `أهلاً بك! أنا المساعد الذكي لمشغل (${modelLabel}) وأعمل حالياً محلياً (Offline Mode) لعدم تكوين مفاتيح السيرفر السحابية.
-      معلومات الفهرس المحلي المتاح:
-      - عدد علاماتك التبويب المحفوظة الآن: **${bookmarks.length} موقع ويب**.
-      - عدد جهات اتصال البريد: **${emails.length} عنوان اتصال**.
-      - المحرك النشط المختار: **${modelLabel}**.`;
-      
-      if (lastUserM.includes("مكرر") || lastUserM.includes("مكررة") || lastUserM.includes("شيل") || lastUserM.includes("دمج")) {
-        reply += `\n\n💡 لقد لاحظت رغبتك في الدمج وإزالة المكررات. سأقود تشغيل أداة **دمج جهات الاتصال والمواقع المكررة** فوراً لتصفية مساحتك بنجاح!`;
-        res.json({ text: reply, action: "merge-duplicates" });
-        return;
+      reply = `أهلاً بك! أنا المساعد الذكي لمشغل (${modelLabel}) وأعمل حالياً محلياً (Offline Mode).\nمعلومات الفهرس المحلي المتاح:\n- علامات التبويب: **${bookmarks.length} موقع**.\n- جهات الاتصال: **${emails.length} عنوان**.\n\n`;
+
+      // Simple regex parser for bookmark additions
+      if (lowerMsg.includes("أضف موقع") || lowerMsg.includes("حفظ موقع") || lowerMsg.includes("أضف رابط") || lowerMsg.includes("حفظ رابط")) {
+        const urlMatch = lastUserMsg.match(/(https?:\/\/[^\s]+|www\.[^\s]+|[a-zA-Z0-9-]+\.[a-z]{2,})/i);
+        if (urlMatch) {
+          let matchedUrl = urlMatch[1];
+          if (!matchedUrl.startsWith("http")) matchedUrl = "https://" + matchedUrl;
+          const host = getHostname(matchedUrl);
+          const title = host.split(".")[0];
+          action = "save-bookmark";
+          payload = {
+            url: matchedUrl,
+            title: title.charAt(0).toUpperCase() + title.slice(1),
+            description: "تمت إضافته بالذكاء الاصطناعي (أوفلاين)",
+            category: "TECH",
+            tags: ["ai-added", "offline"]
+          };
+          reply += `✨ أمر مفهوم! قمت بصياغة وحفظ موقع الويب: **${matchedUrl}** في قاعدة بياناتك الخاصة بنجاح.`;
+        } else {
+          reply += `⚠️ يرجى تزويدي برابط الموقع (مثل https://google.com) لأتمكن من حفظه لك.`;
+        }
+      } 
+      // Simple regex parser for email additions
+      else if (lowerMsg.includes("أضف إيميل") || lowerMsg.includes("أضف بريد") || lowerMsg.includes("حفظ بريد")) {
+        const emailMatch = lastUserMsg.match(/([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})/);
+        if (emailMatch) {
+          const matchedEmail = emailMatch[1];
+          const parts = matchedEmail.split("@");
+          const name = parts[0].charAt(0).toUpperCase() + parts[0].slice(1);
+          action = "save-email";
+          payload = {
+            email: matchedEmail,
+            name: name,
+            domain: parts[1],
+            category: "WORK",
+            tags: ["ai-added", "offline"]
+          };
+          reply += `📬 أمر مفهوم! قمت بحفظ جهة الاتصال: **${matchedEmail}** (${name}) في بريدك الإلكتروني بنجاح.`;
+        } else {
+          reply += `⚠️ يرجى تزويدي بالبريد الإلكتروني بشكل صحيح (مثل mail@example.com) لأقوم بحفظه لك.`;
+        }
+      } 
+      else if (lowerMsg.includes("مكرر") || lowerMsg.includes("شيل") || lowerMsg.includes("دمج")) {
+        reply += `💡 لقد لاحظت رغبتك في الدمج وإزالة المكررات. سأقود تشغيل أداة **دمج جهات الاتصال والمواقع المكررة** فوراً لتصفية مساحتك بنجاح!`;
+        action = "merge-duplicates";
+      } else {
+        reply += `يمكنك أن تطلب مني بشكل مباشر:\n- "أضف موقع https://google.com"\n- "أضف إيميل ali@domain.com"\n- "دمج المكررات في الحساب"`;
       }
     } else {
-      reply = `Hello! I'm your digital companion powered by (${modelLabel}), currently operating under local browser rules (Offline Mode).
-      Indexed data details:
-      - Saved Websites: **${bookmarks.length} bookmarks**.
-      - E-mail Contacts: **${emails.length} contact directories**.
-      - Preferred AI Engine: **${modelLabel}**.`;
+      reply = `Hello! I'm your digital companion powered by (${modelLabel}), currently operating under browser rules (Offline Mode).\nIndexed details:\n- Websites: **${bookmarks.length} saved**.\n- Email Contacts: **${emails.length} directory listings**.\n\n`;
 
-      if (lastUserM.includes("merge") || lastUserM.includes("duplicate") || lastUserM.includes("clean")) {
-        reply += `\n\n💡 System detected clean trigger! I will execute the **Smart Duplicate Merge Tool** to bundle your profiles and folders cleanly!`;
-        res.json({ text: reply, action: "merge-duplicates" });
-        return;
+      if (lowerMsg.includes("add bookmark") || lowerMsg.includes("save link") || lowerMsg.includes("add link") || lowerMsg.includes("save bookmark")) {
+        const urlMatch = lastUserMsg.match(/(https?:\/\/[^\s]+|www\.[^\s]+|[a-zA-Z0-9-]+\.[a-z]{2,})/i);
+        if (urlMatch) {
+          let matchedUrl = urlMatch[1];
+          if (!matchedUrl.startsWith("http")) matchedUrl = "https://" + matchedUrl;
+          const host = getHostname(matchedUrl);
+          const title = host.split(".")[0];
+          action = "save-bookmark";
+          payload = {
+            url: matchedUrl,
+            title: title.charAt(0).toUpperCase() + title.slice(1),
+            description: "Saved via direct AI instruction (Offline fallback)",
+            category: "TECH",
+            tags: ["ai-added", "offline"]
+          };
+          reply += `✨ Got it! I have saved the website **${matchedUrl}** into your bookmarks portfolio securely.`;
+        } else {
+          reply += `⚠️ Please provide a valid website link (e.g. http://example.com) so I can save it for you.`;
+        }
+      } 
+      else if (lowerMsg.includes("add email") || lowerMsg.includes("add contact") || lowerMsg.includes("save email")) {
+        const emailMatch = lastUserMsg.match(/([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})/);
+        if (emailMatch) {
+          const matchedEmail = emailMatch[1];
+          const parts = matchedEmail.split("@");
+          const name = parts[0].charAt(0).toUpperCase() + parts[0].slice(1);
+          action = "save-email";
+          payload = {
+            email: matchedEmail,
+            name: name,
+            domain: parts[1],
+            category: "WORK",
+            tags: ["ai-added"]
+          };
+          reply += `📬 Done! I have indexed the contact: **${matchedEmail}** successfully.`;
+        } else {
+          reply += `⚠️ Please supply a valid email address so I can index it for you.`;
+        }
+      }
+      else if (lowerMsg.includes("merge") || lowerMsg.includes("duplicate") || lowerMsg.includes("clean")) {
+        reply += `💡 System detected clean trigger! I will execute the **Smart Duplicate Merge Tool** to bundle your profiles cleanly!`;
+        action = "merge-duplicates";
+      } else {
+        reply += `Try instructing me with commands like:\n- "Add bookmark https://github.com"\n- "Add email contact test@xyz.com"\n- "Merge duplicate links"`;
       }
     }
 
-    res.json({ text: reply });
+    res.json({ text: reply, action, payload });
     return;
   }
 
   try {
+    const bSummary = bookmarks.map((b: any) => `- ${b.title || "Untitled"}: URL: ${b.url}, Cat: ${b.category}, Tags: ${b.tags.join(",")}, Far: ${b.favorite}, ID: ${b.id}`).join("\n");
+    const eSummary = emails.map((e: any) => `- ${e.name || "NoName"}: Mail: ${e.email}, Comp: ${e.company || "None"}, Priority: ${e.priority}, ID: ${e.id}`).join("\n");
+
     const promptHistory = messages.map((m: any) => ({
       role: m.role === "user" ? "user" : "model",
       parts: [{ text: m.content }]
@@ -264,28 +343,78 @@ app.post("/api/gemini/chat", async (req: Request, res: Response): Promise<void> 
     const systemInstruction = `You are a helpful full-stack bookmarks & email portfolio supervisor and AI assistant powered by the ${modelLabel} artificial intelligence engine.
     The primary language is ${language === "ar" ? "Arabic (العربية)" : "English"}. Respond in this language elegantly.
     
-    Here is the live dataset details:
-    BOOKMARKS PRESETS:\n${bSummary || "No active bookmarks recorded yet."}
+    You have direct, actionable access to modify the databases of the currently logged-in user. Every user operates completely isolated in their own database space.
+    If the user requests to save, add, or register a bookmark/website or an email address/contact, or requests to merge duplicates, you MUST set the "action" field and populate the "payload" according to these specifications:
     
+    You MUST output STRICT valid JSON matching this schema:
+    {
+      "text": "A friendly personalized confirmation or response message to the user in their preferred language (${language === "ar" ? "Arabic" : "English"}) explaining what you did",
+      "action": "save-bookmark" | "save-email" | "merge-duplicates" | "none",
+      "payload": <object or null>
+    }
+    
+    SPECIFICATIONS FOR ACTIONS:
+    1. For "save-bookmark" (e.g. "أضف موقع فيسبوك" or "احفظ موقع كذا"):
+       Set payload to:
+       {
+         "url": "full absolute url including http/https. Force HTTPS by default if no protocol given",
+         "title": "A short elegant title for the site",
+         "description": "A synthesized 1-sentence summary of the site",
+         "category": "WORK" | "STUDY" | "TECH" | "ENTERTAINMENT" | "OTHER",
+         "tags": ["extracted-keyword1", "keyword2"]
+       }
+       
+    2. For "save-email" (e.g. "أضف بريد علي" or "save dynamic email contact"):
+       Set payload to:
+       {
+         "email": "validated email",
+         "name": "Person's name if mentioned, or a guessed friendly name based on the email",
+         "domain": "validated email domain",
+         "company": "inferred company or employer name if possible (otherwise empty string)",
+         "category": "WORK" | "PERSONAL" | "NEWSLETTER" | "COMMERCE" | "SUPPORT" | "OTHER",
+         "tags": ["tag1", "tag2"]
+       }
+       
+    3. For "merge-duplicates": Use when people complain about duplicates, clutter, or say "نظف" or "دمج المكرر". Set "payload" to null.
+    
+    If no database action is requested (e.g., standard Q&A, asking how are you), set "action" to "none" and "payload" to null.
+    
+    Here is the live dataset details for context:
+    BOOKMARKS SAVED PRESETS:\n${bSummary || "No active bookmarks recorded yet."}
     saved CONTACT DIRECTORIES:\n${eSummary || "No contacts saved yet."}
     
-    Respond clearly and helpfully to the user, identifying yourself with your configured engine (${modelLabel}) occasionally.
-    If the user requests to clean, merge duplicates, empty folders or delete matching files (e.g., "شيل المكرر", "merge duplicate bookmarks"), you must suggest this action and return an actionable flag.
-    To trigger a duplicate merge, ensure your reply mentions a specific JSON slug or simply include the phrase "merge-duplicates" somewhere in the background structure, and we will catch it programmatically.`;
+    Always return strictly valid JSON. Do not wrap in markdown quotes.`;
 
-    // Package the model chat
+    // Package the model chat with the system instructions as guidance
     const response = await ai.models.generateContent({
-      model: "gemini-2.5-flash",
+      model: "gemini-3.5-flash",
       contents: [
         { role: "user", parts: [{ text: systemInstruction }] },
         ...promptHistory
-      ]
+      ],
+      config: {
+        responseMimeType: "application/json"
+      }
     });
 
-    const replyText = response.text || "I was unable to synthesize a response.";
-    const triggerAction = replyText.toLowerCase().includes("merge-duplicates") ? "merge-duplicates" : undefined;
+    const replyText = (response.text || "{}").trim();
+    let parsed: any = {};
+    try {
+      parsed = JSON.parse(replyText);
+    } catch {
+      // Manual rescue if JSON parses poorly
+      parsed = {
+        text: replyText,
+        action: "none",
+        payload: null
+      };
+    }
 
-    res.json({ text: replyText, action: triggerAction });
+    res.json({
+      text: parsed.text || "عملية ناجحة.",
+      action: parsed.action || "none",
+      payload: parsed.payload || null
+    });
   } catch (err) {
     console.error("Chat routing error:", err);
     res.status(500).json({ error: "Assistant transaction failed" });

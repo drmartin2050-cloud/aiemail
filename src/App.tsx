@@ -567,6 +567,8 @@ function WorkspaceApp() {
         emails={emails}
         refreshAll={refreshAll}
         mergeDuplicates={mergeDuplicates}
+        onSaveBookmark={saveBookmark}
+        onSaveEmail={saveEmail}
       />
 
       {/* 24 Hours Automated database backup prompt router */}
