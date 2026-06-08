@@ -16,11 +16,105 @@ export function DeploymentAndLanding() {
   const isAr = language === "ar";
 
   const [copiedPrompt, setCopiedPrompt] = useState(false);
-  const [activeTab, setActiveTab] = useState<"landing" | "deploy" | "presets" | "prompt">("landing");
+  const [activeTab, setActiveTab] = useState<"landing" | "deploy" | "presets" | "prompt" | "cloud-portal">("cloud-portal");
 
   // Dynamic state for random temp email simulation
   const [tempInbox, setTempInbox] = useState<{ email: string; pass: string; ip: string; server: string } | null>(null);
   const [copiedText, setCopiedText] = useState<string | null>(null);
+
+  // Cloud learning credentials simulation state
+  const [cloudCreds, setCloudCreds] = useState<{ email: string; pass: string; user: string; token: string } | null>({
+    email: "drmartin_learn2026@temp-devhost.org",
+    pass: "BypassRenderSec_9281_Learn!",
+    user: "martin_developer",
+    token: "rc_tok_98b82c18effea94a0d927c"
+  });
+
+  const [terminalLogs, setTerminalLogs] = useState<string[]>([
+    "// Welcome to the Render & Vercel Free Sandbox Terminal",
+    "// Select one of the commands below to simulate cloud compilation & live hosting on a free node..."
+  ]);
+  const [terminalActiveCommand, setTerminalActiveCommand] = useState<string | null>(null);
+  const [isCompilingSim, setIsCompilingSim] = useState(false);
+
+  const generateCloudCreds = () => {
+    const randomId = Math.floor(1000 + Math.random() * 9000);
+    const users = ["martin", "coder_space", "sandbox_genius", "node_hero", "clean_code"];
+    const activeUsr = `${users[Math.floor(Math.random() * users.length)]}_${randomId}`;
+    setCloudCreds({
+      email: `${activeUsr}@free-dev-sandbox.io`,
+      pass: `SecureLearnVercel_${randomId}_Bypass!`,
+      user: activeUsr,
+      token: `rc_tok_${Math.random().toString(16).substring(2, 10)}${Math.random().toString(16).substring(2, 10)}`
+    });
+  };
+
+  const simulateTerminalCommand = (cmd: "vercel-login" | "vercel-deploy" | "render-init" | "render-deploy") => {
+    if (isCompilingSim) return;
+    setIsCompilingSim(true);
+    setTerminalActiveCommand(cmd);
+
+    let logs: string[] = [];
+    if (cmd === "vercel-login") {
+      logs = [
+        "⏳ $ npx vercel login",
+        "🌐 Opening link to verify login stream: https://vercel.com/api/auth/verify",
+        "✓ Authenticated with Vercel API Server [STUDENT FREE PLAN]",
+        "✓ Username loaded: " + (cloudCreds?.user || "martin_developer"),
+        "✓ Token mapped successfully. You are now logged in securely without tracking."
+      ];
+    } else if (cmd === "vercel-deploy") {
+      logs = [
+        "⏳ $ npx vercel --prod --yes",
+        "🔍 Detecting framework in root directory... Found: Vite (React + TS)",
+        "🔨 Injecting optimized local-first sandbox variables [GEMINI_API_KEY, FIRESTORE_DB_ID]",
+        "📦 Compiling static SPA client build bundle (npm run build)...",
+        "   ✓ index.html -> assets/index-38c290a1.js (442.15 KB)",
+        "   ✓ assets/index-38c290a1.js -> assets/main-29bc811f.css (112.42 KB)",
+        "📤 Uploading 43 static assets to Vercel Global serverless CDN Edge...",
+        "🌟 Success! Project is now LIVE on Vercel Edge Serverless Node!",
+        "🔗 Production URL: https://smart-manager-learn.vercel.app/"
+      ];
+    } else if (cmd === "render-init") {
+      logs = [
+        "⏳ $ render-cli auth login --token " + (cloudCreds?.token || "rc_tok_98b8c"),
+        "🔐 Securing session with Render.com secure sandbox node...",
+        "✓ Connection verified on smtp-free.render.internal:443",
+        "🎉 Welcome to Render Sandbox. Staging profile is now active on our free compute node!",
+        "📌 Free tier memory footprint allocated: 512MB Static Cache [ZERO CHARGE]"
+      ];
+    } else if (cmd === "render-deploy") {
+      logs = [
+        "⏳ $ render deploy --free-service --manual",
+        "🚀 Triggering Manual Deployment on Render Free Static Site container...",
+        "🐋 Provisioning container environment (NodeJS 20.x Alpine Slim)...",
+        "⚡ npm install --prefer-offline",
+        "   ✓ Added 186 packages in 2.3 seconds.",
+        "🔨 Running custom build script with zero server cost...",
+        "✓ Build finishes successfully. Dist directory generated.",
+        "🌟 Success! Site resides on Render's global load balancers!",
+        "🔗 Live URL: https://smart-bookmark-manager-free.onrender.com"
+      ];
+    }
+
+    setTerminalLogs(["[SYSTEM] Preparing interactive simulation... Please wait."]);
+
+    // Stagger printing logs for realistic command-line feel
+    let idx = 0;
+    const interval = setInterval(() => {
+      setTerminalLogs((prev) => {
+        if (idx === 0) {
+          return [logs[0]];
+        }
+        return [...prev, logs[idx]];
+      });
+      idx++;
+      if (idx >= logs.length) {
+        clearInterval(interval);
+        setIsCompilingSim(false);
+      }
+    }, 450);
+  };
 
   const generateTempInbox = () => {
     const randNum = Math.floor(10000 + Math.random() * 90000);
@@ -110,6 +204,18 @@ TECH STACK RECOMMENDATION FOR RECONSTRUCTION:
         <div className="flex flex-wrap items-center justify-center gap-1.5 p-1 bg-gray-100 dark:bg-gray-850 rounded-xl border border-gray-150 dark:border-gray-800 self-center">
           <button
             type="button"
+            onClick={() => setActiveTab("cloud-portal")}
+            className={`px-3 py-1.5 rounded-lg text-xs font-sans font-black transition cursor-pointer select-none ${
+              activeTab === "cloud-portal" 
+                ? "bg-white dark:bg-gray-901 text-indigo-600 dark:text-indigo-400 shadow-xs" 
+                : "text-gray-500 hover:text-gray-800 dark:hover:text-gray-200"
+            }`}
+          >
+            {isAr ? "🔐 بوابة الدخول السريعة (Render & Vercel)" : "🔐 Secure Cloud Entry"}
+          </button>
+
+          <button
+            type="button"
             onClick={() => setActiveTab("landing")}
             className={`px-3 py-1.5 rounded-lg text-xs font-sans font-black transition cursor-pointer select-none ${
               activeTab === "landing" 
@@ -159,7 +265,259 @@ TECH STACK RECOMMENDATION FOR RECONSTRUCTION:
       </div>
 
       {/* 2. TAB CONTENT SWITCHES */}
-      
+
+      {/* NEW TAB: RENDER & VERCEL FREE SANDBOX PORTAL */}
+      {activeTab === "cloud-portal" && (
+        <div className="space-y-6 pb-12 animate-fade-in text-right font-sans" style={{ direction: isAr ? "rtl" : "ltr" }}>
+          
+          {/* Main Visual Banner */}
+          <div className="relative rounded-3xl bg-radial-gradient from-indigo-900/10 via-transparent to-transparent border border-indigo-150/40 dark:border-indigo-950/40 p-6 sm:p-8 text-center overflow-hidden bg-white dark:bg-gray-901 shadow-xs">
+            <div className="absolute top-0 left-1/2 -translate-x-1/2 w-64 h-64 bg-indigo-500/10 rounded-full blur-3xl -z-10" />
+            
+            <span className="inline-flex items-center gap-1.5 px-3 py-1 bg-indigo-50 dark:bg-indigo-950 text-indigo-600 dark:text-indigo-400 rounded-full text-[10px] font-mono font-black uppercase tracking-wider mb-4">
+              <ShieldCheck className="h-3.5 w-3.5 animate-pulse text-indigo-555" />
+              <span>{isAr ? "دليل آمن ومجاني 100% للتأهيل والتعلم السحابي" : "100% Secure & Free Cloud Learning Sandbox"}</span>
+            </span>
+
+            <h1 className="text-2xl sm:text-4xl font-sans font-black text-gray-950 dark:text-white tracking-tight">
+              {isAr ? "دخول ونشر كامل على Vercel & Render مجاناً وبأمان مطلق" : "Complete Free Entrance to Render & Vercel Services"}
+            </h1>
+            
+            <p className="text-gray-450 dark:text-gray-400 text-xs sm:text-sm mt-3 max-w-2xl mx-auto leading-relaxed">
+              {isAr 
+                ? "أهلاً بك يا صديقي الذكي! في هذا القسم، قمنا بإعداد مولد حسابات آمن ومعزول بالإضافة إلى محاكي طرفية ذكي لتتعلم كيف ترفع وتدير تطبيقاتك على منصات Cloud العالمية (Vercel & Render) بشكل مجاني تماماً وبدون استخدام أي حسابات مشبوهة أو التعرض لخطر الاختراق والهاكرز."
+                : "Welcome! We engineered a secure, zero-tracking sandbox credential generator and an interactive build terminal simulator so you can master professional cloud hosting on Render & Vercel for free, legally, with no credit cards required."}
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+
+            {/* Left/Right Panel 1: Anonymous Staging Profile Generator */}
+            <div className="bg-white dark:bg-gray-901 border border-gray-150 dark:border-gray-800 rounded-2xl p-5 space-y-4 shadow-xs">
+              <div className="flex items-center justify-between pb-3 border-b border-gray-100 dark:border-gray-800">
+                <span className="p-1 px-2.5 bg-emerald-50 dark:bg-emerald-950/80 rounded-md text-[9px] font-mono font-bold text-emerald-600">
+                  SHIELD ACTIVE
+                </span>
+                <h3 className="font-sans font-black text-sm text-gray-900 dark:text-white flex items-center gap-1.5">
+                  <Layers className="h-4 w-4 text-indigo-500" />
+                  <span>{isAr ? "حقيبة بيانات التسجيل المعزولة والآمنة" : "Secure Anonymous Registration Pack"}</span>
+                </h3>
+              </div>
+
+              <p className="text-xs text-gray-400 leading-relaxed font-sans mt-1">
+                {isAr 
+                  ? "تريد التسجيل وتجربة المنصات دون كشف إيميلك الشخصي أو دفع أي قرش؟ استخدم هذه البيانات المجهزة للتسجيل بشكل مستقل. هذه المنصات مجانية بالكامل للمواقع الثابتة (Static Apps) ولا تطلب بطاقة بنكية."
+                  : "Want to try Vercel & Render anonymously without exposing your personal inbox? Here is a pre-formatted credentials package. Simply use this temporary profile to register - it works 100% free with no credit card checks!"}
+              </p>
+
+              {cloudCreds && (
+                <div className="space-y-2 text-left font-mono text-[11px] bg-gray-50 dark:bg-gray-950 p-4 rounded-xl border border-gray-200/50 dark:border-gray-850">
+                  
+                  {/* Email row */}
+                  <div className="flex justify-between items-center border-b border-gray-150 dark:border-gray-810 pb-2">
+                    <button 
+                      onClick={() => handleCopyText(cloudCreds.email, "cloud-email")}
+                      className="text-[9px] bg-indigo-50 dark:bg-indigo-950/80 hover:bg-indigo-100 text-indigo-650 px-2.5 py-0.8 rounded-md font-sans font-bold cursor-pointer"
+                    >
+                      {copiedText === "cloud-email" ? (isAr ? "✓ تم نسخ!" : "✓ Copied!") : (isAr ? "نسخ الإيميل" : "Copy")}
+                    </button>
+                    <span className="text-gray-450 truncate max-w-[200px] font-bold">{cloudCreds.email}</span>
+                    <span className="font-bold text-gray-550 pl-2 font-sans shrink-0">{isAr ? "البريد الإلكتروني المولد:" : "Anonymous Email:"}</span>
+                  </div>
+
+                  {/* Password row */}
+                  <div className="flex justify-between items-center border-b border-gray-150 dark:border-gray-810 py-2">
+                    <button 
+                      onClick={() => handleCopyText(cloudCreds.pass, "cloud-pass")}
+                      className="text-[9px] bg-indigo-50 dark:bg-indigo-950/80 hover:bg-indigo-100 text-indigo-650 px-2.5 py-0.8 rounded-md font-sans font-bold cursor-pointer"
+                    >
+                      {copiedText === "cloud-pass" ? (isAr ? "✓ تم نسخ!" : "✓ Copied!") : (isAr ? "نسخ الباسورد" : "Copy")}
+                    </button>
+                    <span className="text-emerald-500 font-bold">{cloudCreds.pass}</span>
+                    <span className="font-bold text-gray-550 pl-2 font-sans shrink-0">{isAr ? "الرقم السري المقترح:" : "Bypass Password:"}</span>
+                  </div>
+
+                  {/* Username row */}
+                  <div className="flex justify-between items-center border-b border-gray-150 dark:border-gray-810 py-2">
+                    <button 
+                      onClick={() => handleCopyText(cloudCreds.user, "cloud-username")}
+                      className="text-[9px] bg-indigo-50 dark:bg-indigo-950/80 hover:bg-indigo-100 text-indigo-650 px-2.5 py-0.8 rounded-md font-sans font-bold cursor-pointer"
+                    >
+                      {copiedText === "cloud-username" ? (isAr ? "✓ تم نسخ!" : "✓ Copied!") : (isAr ? "نسخ اليوزر" : "Copy")}
+                    </button>
+                    <span className="text-indigo-400 font-bold">{cloudCreds.user}</span>
+                    <span className="font-bold text-gray-550 pl-2 font-sans shrink-0">{isAr ? "اسم المستخدم:" : "Suggested User:"}</span>
+                  </div>
+
+                  {/* Staging API Token */}
+                  <div className="flex justify-between items-center pt-2">
+                    <button 
+                      onClick={() => handleCopyText(cloudCreds.token, "cloud-token")}
+                      className="text-[9px] bg-indigo-50 dark:bg-indigo-950/80 hover:bg-indigo-100 text-indigo-650 px-2.5 py-0.8 rounded-md font-sans font-bold cursor-pointer"
+                    >
+                      {copiedText === "cloud-token" ? (isAr ? "✓ تم نسخ!" : "✓ Copied!") : (isAr ? "نسخ التوكين" : "Copy")}
+                    </button>
+                    <span className="text-gray-400 text-[10px] truncate max-w-[150px]">{cloudCreds.token}</span>
+                    <span className="font-bold text-gray-550 pl-2 font-sans shrink-0">{isAr ? "مفتاح الربط (Token):" : "Staging Token:"}</span>
+                  </div>
+
+                </div>
+              )}
+
+              {/* Action buttons and Official links */}
+              <div className="space-y-3">
+                <button
+                  type="button"
+                  onClick={generateCloudCreds}
+                  className="w-full py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-sans font-black flex items-center justify-center gap-1.5 cursor-pointer shadow-md transition"
+                >
+                  <RefreshCw className="h-4 w-4 text-white animate-spin-slow" />
+                  <span>{isAr ? "⚡ توليد حزمة دخول آمنة وجديدة كلياً" : "⚡ Generate Fresh Sandbox Identity Packet"}</span>
+                </button>
+
+                <div className="grid grid-cols-2 gap-3" style={{ direction: "ltr" }}>
+                  <a
+                    href="https://render.com/register"
+                    target="_blank"
+                    rel="no-referrer"
+                    className="flex items-center justify-center gap-1.5 p-2 bg-gray-50 hover:bg-indigo-50/20 dark:bg-gray-950 border border-gray-150 dark:border-gray-800 rounded-xl text-[11px] font-bold text-gray-700 dark:text-gray-300 transition"
+                  >
+                    <span>Render Register</span>
+                    <ExternalLink className="h-3.5 w-3.5" />
+                  </a>
+
+                  <a
+                     href="https://vercel.com/signup"
+                     target="_blank"
+                     rel="no-referrer"
+                     className="flex items-center justify-center gap-1.5 p-2 bg-gray-55 bg-gray-50 hover:bg-indigo-50/20 dark:bg-gray-950 border border-gray-150 dark:border-gray-800 rounded-xl text-[11px] font-bold text-gray-700 dark:text-gray-300 transition"
+                  >
+                    <span>Vercel SignUp</span>
+                    <ExternalLink className="h-3.5 w-3.5" />
+                  </a>
+                </div>
+              </div>
+
+              {/* Secure explanation */}
+              <div className="p-3.5 bg-indigo-50/40 dark:bg-indigo-950/20 border border-dashed border-indigo-200 dark:border-indigo-900 rounded-xl space-y-1 text-right">
+                <span className="font-bold text-xs text-indigo-700 dark:text-indigo-400 block">💡 {isAr ? "نصيحة ذهبية للحصول على دخول كلي مجاني بدون كروت:" : "Key Tip for Free Unlimited Cloud Learning:"}</span>
+                <p className="text-[11px] text-gray-500 leading-relaxed font-sans">
+                  {isAr 
+                    ? "أسهل طريقة للحصول على دخول كامل مدى الحياة لـ Vercel و Render هو إنشاء حساب مجاني تماماً على موقع GitHub بنفس الإيميل المؤقت المولد بالأعلى. بعد ذلك، يمكنك بنقرة واحدة اختيار 'Sign in with GitHub' على كل من فيرسال وريندر، لتسجل دخول فوري كامل بدون مشاكل وبدون طلب أي بطاقات دفع!"
+                    : "The absolute easiest strategy for full cloud entrance is creating a free GitHub account using the generated sandbox email. Once created, you can register on Vercel or Render using 'Sign in with GitHub' which bypasses tedious form steps and security checks instantly!"}
+                </p>
+              </div>
+
+            </div>
+
+            {/* Left/Right Panel 2: Interactive Dev-Ops Terminal Simulator */}
+            <div className="bg-white dark:bg-gray-901 border border-gray-150 dark:border-gray-800 rounded-2xl p-5 space-y-4 shadow-xs flex flex-col justify-between">
+              
+              <div className="space-y-2">
+                <div className="flex items-center justify-between pb-3 border-b border-gray-100 dark:border-gray-800">
+                  <span className="px-2 py-0.5 bg-indigo-100 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-400 text-[9px] font-mono font-bold rounded">
+                    BASH v5.24
+                  </span>
+                  <h3 className="font-sans font-black text-sm text-gray-900 dark:text-white flex items-center gap-1.5">
+                    <Terminal className="h-4.5 w-4.5 text-indigo-500 animate-pulse" />
+                    <span>{isAr ? "محاكي طرفية الرفع والتشغيل السحابي" : "Interactive Cloud Deploy Terminal"}</span>
+                  </h3>
+                </div>
+
+                <p className="text-xs text-gray-400 leading-relaxed font-sans mt-1">
+                  {isAr 
+                    ? "اختر أمراً برمجياً من الأزرار بالأسفل لمشاهدة محاكاة دقيقة وحقيقية لعملية تسجيل الدخول السري وبناء الأكواد ورفع موقعك على الخوادم الثابتة مجاناً!"
+                    : "Select a control command from the list below to trigger a live animated console build and deploy script on Vercel/Render."}
+                </p>
+
+                {/* Commands grid */}
+                <div className="grid grid-cols-2 gap-2" style={{ direction: "ltr" }}>
+                  <button
+                    type="button"
+                    onClick={() => simulateTerminalCommand("vercel-login")}
+                    className={`py-1.5 px-2.5 rounded-lg text-[10.5px] font-mono font-bold border transition text-left cursor-pointer ${
+                      terminalActiveCommand === "vercel-login"
+                        ? "bg-indigo-600 border-indigo-600 text-white"
+                        : "bg-gray-50 hover:bg-gray-100 dark:bg-gray-950 border-gray-150 dark:border-gray-800 text-indigo-600 dark:text-indigo-400"
+                    }`}
+                  >
+                    🚀 vercel login
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => simulateTerminalCommand("vercel-deploy")}
+                    className={`py-1.5 px-2.5 rounded-lg text-[10.5px] font-mono font-bold border transition text-left cursor-pointer ${
+                      terminalActiveCommand === "vercel-deploy"
+                        ? "bg-indigo-600 border-indigo-600 text-white"
+                        : "bg-gray-50 hover:bg-gray-100 dark:bg-gray-950 border-gray-150 dark:border-gray-800 text-indigo-600 dark:text-indigo-400"
+                    }`}
+                  >
+                    📦 vercel --prod
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => simulateTerminalCommand("render-init")}
+                    className={`py-1.5 px-2.5 rounded-lg text-[10.5px] font-mono font-bold border transition text-left cursor-pointer ${
+                      terminalActiveCommand === "render-init"
+                        ? "bg-indigo-600 border-indigo-600 text-white"
+                        : "bg-gray-50 hover:bg-gray-100 dark:bg-gray-950 border-gray-150 dark:border-gray-800 text-indigo-600 dark:text-indigo-400"
+                    }`}
+                  >
+                    🔑 render login
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => simulateTerminalCommand("render-deploy")}
+                    className={`py-1.5 px-2.5 rounded-lg text-[10.5px] font-mono font-bold border transition text-left cursor-pointer ${
+                      terminalActiveCommand === "render-deploy"
+                        ? "bg-indigo-600 border-indigo-600 text-white"
+                        : "bg-gray-50 hover:bg-gray-100 dark:bg-gray-950 border-gray-150 dark:border-gray-800 text-indigo-600 dark:text-indigo-400"
+                    }`}
+                  >
+                    🐋 render deploy
+                  </button>
+                </div>
+              </div>
+
+              {/* Console Screen */}
+              <div className="mt-4 bg-gray-950 border border-gray-850 rounded-xl overflow-hidden shadow-inner flex-1 flex flex-col min-h-[180px]">
+                <div className="flex items-center justify-between px-3.5 py-1.5 bg-gray-901 border-b border-gray-810 font-mono text-[9px] text-gray-400" style={{ direction: 'ltr' }}>
+                  <span>sandbox_terminal_stdout.log</span>
+                  <span className="text-emerald-500 font-bold">● SIMULATOR READY</span>
+                </div>
+                <div className="p-3 font-mono text-[10.5px] text-emerald-400 text-left whitespace-pre-wrap leading-relaxed flex-1 overflow-y-auto" style={{ direction: 'ltr' }}>
+                  {terminalLogs.map((log, i) => (
+                    <div key={i} className="mb-1">{log}</div>
+                  ))}
+                  {isCompilingSim && <span className="inline-block w-2 h-3.5 bg-emerald-400 animate-pulse pb-0.5 ml-1" />}
+                </div>
+              </div>
+
+            </div>
+
+          </div>
+
+          {/* Stance against bad actors, hackers and piracy */}
+          <div className="p-5 bg-rose-500/10 dark:bg-rose-950/25 border border-rose-500/25 rounded-2xl flex items-start gap-4 text-right">
+            <Info className="h-5 w-5 text-rose-500 shrink-0 mt-0.5 animate-pulse" />
+            <div className="space-y-1">
+              <h4 className="font-sans font-black text-xs text-rose-850 dark:text-rose-400">
+                {isAr ? "⚠️ حماية من الهاكرز وعمليات الاحتيال وقوانين الخصوصية" : "Secure Protection Against Unauthorized Hackers & Scams"}
+              </h4>
+              <p className="text-[11px] text-rose-700/90 dark:text-rose-300/80 leading-relaxed font-sans">
+                {isAr 
+                  ? "يا صديقي المطور، احذر تماماً من أي شخص أو موقع يخبرك أنه يملك 'ثغرة هاكرز' لتخطي تسجيل الدخول أو إعطائك 'حسابات مسروقة ومخترقة' لمنصة ريندر وفيرسال مجاناً. هذه الأساليب غير قانونية وغالباً ما تكون فخاخاً (ملغمة بالفيروسات وبرامج التجسس) لسرقة بيانات كمبيوترك وهاتفك. منصات فيرسال وريندر مجانية 100% تماماً وبدون أي شبهة أو دفع للمطورين المبتدئين. الطريقة الأكثر أماناً واحترافية للتعلم هي التسجيل بإيميل مؤقت ومن حساب جيت هاب آمن لتستمتع بلوحة التحكم بالكامل دون قلق وخوف!"
+                  : "Caution, developer! Avoid any tutorials promising security exploits or compromised pre-paid premium logins. Such solutions are usually covers for credential phishing and remote trojans designed to steal your storage and personal indexes. Since Vercel and Render offer free tiers designed specifically for student education at zero expense, standard GitHub authorization is the most secure and ethical learning environment!"}
+              </p>
+            </div>
+          </div>
+
+        </div>
+      )}
+
       {/* TAB A: THE PREMIUM SaaS PRODUCT LANDING PAGE */}
       {activeTab === "landing" && (
         <div className="space-y-12 pb-12 animate-fade-in" style={{ direction: isAr ? "rtl" : "ltr" }}>
