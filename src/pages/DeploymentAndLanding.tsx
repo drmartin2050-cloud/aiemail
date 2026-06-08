@@ -8,7 +8,8 @@ import { useLanguage } from "../contexts/LanguageContext";
 import { 
   Globe, Cloud, Github, Cpu, FileCode, CheckCircle2, Copy, 
   Terminal, Server, Zap, ArrowRight, ExternalLink, Sparkles, 
-  Laptop, ShieldCheck, Database, Layers, CheckSquare, RefreshCw, Star, Info
+  Laptop, ShieldCheck, Database, Layers, CheckSquare, RefreshCw, Star, Info,
+  Mail, MailOpen, Inbox, Check
 } from "lucide-react";
 
 export function DeploymentAndLanding() {
@@ -37,16 +38,28 @@ export function DeploymentAndLanding() {
   const [terminalActiveCommand, setTerminalActiveCommand] = useState<string | null>(null);
   const [isCompilingSim, setIsCompilingSim] = useState(false);
 
+  // Simulated Temp Inbox states
+  const [customInboxEmail, setCustomInboxEmail] = useState<string>("sandbox_genius_1346@free-dev-sandbox.io");
+  const [selectedMailIdx, setSelectedMailIdx] = useState<number | null>(null);
+  const [verifiedServices, setVerifiedServices] = useState<{ vercel: boolean; render: boolean }>({
+    vercel: false,
+    render: false
+  });
+  const [showVerificationAlert, setShowVerificationAlert] = useState<{ active: boolean; service: string } | null>(null);
+
   const generateCloudCreds = () => {
     const randomId = Math.floor(1000 + Math.random() * 9000);
     const users = ["martin", "coder_space", "sandbox_genius", "node_hero", "clean_code"];
     const activeUsr = `${users[Math.floor(Math.random() * users.length)]}_${randomId}`;
+    const generatedEmail = `${activeUsr}@free-dev-sandbox.io`;
     setCloudCreds({
-      email: `${activeUsr}@free-dev-sandbox.io`,
+      email: generatedEmail,
       pass: `SecureLearnVercel_${randomId}_Bypass!`,
       user: activeUsr,
       token: `rc_tok_${Math.random().toString(16).substring(2, 10)}${Math.random().toString(16).substring(2, 10)}`
     });
+    setCustomInboxEmail(generatedEmail);
+    setSelectedMailIdx(null);
   };
 
   const simulateTerminalCommand = (cmd: "vercel-login" | "vercel-deploy" | "render-init" | "render-deploy") => {
@@ -498,6 +511,282 @@ TECH STACK RECOMMENDATION FOR RECONSTRUCTION:
 
             </div>
 
+          </div>
+
+          {/* Simulated Temporary Inbox Section */}
+          <div className="bg-white dark:bg-gray-901 border border-gray-150 dark:border-gray-800 rounded-3xl p-6 space-y-5 shadow-xs">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-gray-100 dark:border-gray-800">
+              <div className="text-right">
+                <h3 className="font-sans font-black text-base text-gray-950 dark:text-white flex items-center justify-end gap-2">
+                  <span className="flex h-2.5 w-2.5 rounded-full bg-emerald-500 animate-pulse" />
+                  <span>{isAr ? "صندوق البريد المؤقت الذكي المحاكي (صندوق الوارد)" : "Live Simulated Temporary Inbox (Inbox Receiver)"}</span>
+                  <Mail className="h-5 w-5 text-indigo-500" />
+                </h3>
+                <p className="text-xs text-gray-400 mt-1 font-sans">
+                  {isAr 
+                    ? "استقبل رسائل التفعيل والتوكينات تلقائياً لتجربة التسجيل الوهمي والآمن دون كشف حسابك الحقيقي."
+                    : "Instantly view incoming activation links to safely complete account setup simulations."}
+                </p>
+              </div>
+
+              {/* Address Switcher */}
+              <div className="flex items-center gap-2 justify-end">
+                <div className="text-right">
+                  <span className="text-[10px] text-gray-450 block font-bold mb-1">{isAr ? "العنوان النشط حالياً:" : "Current Active Address:"}</span>
+                  <div className="flex gap-1">
+                    <input 
+                      type="text" 
+                      value={customInboxEmail}
+                      onChange={(e) => {
+                        setCustomInboxEmail(e.target.value);
+                        setSelectedMailIdx(null);
+                      }}
+                      className="text-xs px-3 py-1.5 rounded-xl border border-gray-200 bg-gray-50 dark:bg-gray-950 dark:border-gray-800 text-gray-800 dark:text-gray-200 font-mono text-left w-64 focus:ring-1 focus:ring-indigo-500 outline-none" 
+                    />
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Quick Email Presets / Shortcut */}
+            <div className="flex flex-wrap items-center justify-end gap-1.5 text-xs text-gray-500">
+              <span>{isAr ? "اختيار بريد سريع للوصول:" : "Quick Preset selection:"}</span>
+              <button
+                onClick={() => {
+                  setCustomInboxEmail("sandbox_genius_1346@free-dev-sandbox.io");
+                  setSelectedMailIdx(null);
+                }}
+                className={`px-2.5 py-1 rounded-lg border text-[11px] font-mono transition cursor-pointer ${
+                  customInboxEmail === "sandbox_genius_1346@free-dev-sandbox.io"
+                    ? "bg-indigo-50 border-indigo-200 text-indigo-650 font-bold"
+                    : "bg-gray-50 border-gray-150 hover:bg-gray-100 text-gray-650"
+                }`}
+              >
+                sandbox_genius_1346
+              </button>
+              {cloudCreds && cloudCreds.email !== "sandbox_genius_1346@free-dev-sandbox.io" && (
+                <button
+                  onClick={() => {
+                    setCustomInboxEmail(cloudCreds.email);
+                    setSelectedMailIdx(null);
+                  }}
+                  className={`px-2.5 py-1 rounded-lg border text-[11px] font-mono transition cursor-pointer max-w-[200px] truncate ${
+                    customInboxEmail === cloudCreds.email
+                      ? "bg-indigo-50 border-indigo-200 text-indigo-650 font-bold"
+                      : "bg-gray-50 border-gray-150 hover:bg-gray-100 text-gray-650"
+                  }`}
+                >
+                  {cloudCreds.email.split("@")[0]}
+                </button>
+              )}
+            </div>
+
+            {/* Verification Success Toast Card */}
+            {showVerificationAlert && (
+              <div className="p-4 bg-emerald-500/10 border border-emerald-500/30 rounded-2xl flex items-center justify-between animate-bounce shadow-md">
+                <div className="flex items-center gap-3 text-right">
+                  <div className="p-2 bg-emerald-500 text-white rounded-full">
+                    <Check className="h-4 w-4" />
+                  </div>
+                  <div>
+                    <h5 className="font-sans font-black text-emerald-850 dark:text-emerald-400 text-xs">
+                      {isAr 
+                        ? `🎉 تم تفعيل حسابك على ${showVerificationAlert.service} بنجاح بأمان 100%!` 
+                        : `🎉 Account on ${showVerificationAlert.service} successfully activated!`}
+                    </h5>
+                    <p className="text-[11px] text-gray-500 leading-relaxed mt-0.5">
+                      {isAr 
+                        ? `الآن يمكنك الدخول الكامل وبناء ونشر تطبيقاتك البرمجية على خوادم ${showVerificationAlert.service} مجاناً.`
+                        : `You have full legitimate cloud access. Deploy static apps and dynamic nodes at zero cost.`}
+                    </p>
+                  </div>
+                </div>
+                <button 
+                  onClick={() => setShowVerificationAlert(null)}
+                  className="text-gray-400 hover:text-gray-600 text-xs font-bold px-2 cursor-pointer"
+                >
+                  ✕
+                </button>
+              </div>
+            )}
+
+            {/* Mail Inbox Layout Grid */}
+            <div className="grid grid-cols-1 md:grid-cols-12 gap-5">
+              
+              {/* Mail list panel (5 cols) */}
+              <div className="md:col-span-5 border border-gray-150 dark:border-gray-800 rounded-2xl overflow-hidden flex flex-col h-[300px] bg-gray-50/50 dark:bg-gray-951">
+                <div className="px-3 py-2 border-b border-gray-150 dark:border-gray-800 bg-gray-100/50 dark:bg-gray-901 flex justify-between items-center text-xs font-bold text-gray-500" style={{ direction: 'ltr' }}>
+                  <span>Inbox Messages</span>
+                  <span className="font-bold flex items-center gap-1">
+                    <Inbox className="h-3 w-3 text-indigo-500" />
+                    2 Received
+                  </span>
+                </div>
+
+                <div className="flex-1 overflow-y-auto divide-y divide-gray-150 dark:divide-gray-800">
+                  {/* Mail item 1: Vercel */}
+                  <div 
+                    onClick={() => setSelectedMailIdx(0)}
+                    className={`p-3.5 transition cursor-pointer text-right transition-all duration-150 ${
+                      selectedMailIdx === 0 
+                        ? "bg-white dark:bg-gray-900 border-r-4 border-indigo-500 shadow-xs" 
+                        : "hover:bg-white/40 dark:hover:bg-gray-900/40"
+                    }`}
+                  >
+                    <div className="flex justify-between items-center mb-1">
+                      <span className="text-[9px] text-gray-400 font-mono">2m ago</span>
+                      <span className="text-[10px] px-1.5 py-0.5 bg-black text-white dark:bg-white dark:text-black rounded font-mono font-bold">Vercel Mail</span>
+                    </div>
+                    <h4 className="font-sans font-black text-xs text-gray-900 dark:text-white truncate">
+                      🔒 تفعيل حساب فيرسال: {customInboxEmail}
+                    </h4>
+                    <p className="text-[10.5px] text-gray-450 dark:text-gray-400 truncate mt-1">
+                      {isAr ? "يرجى الضغط على زر تفعيل البريد لتأكيد التسجيل..." : "Please follow instructions to complete registration on Vercel Edge..."}
+                    </p>
+                    {verifiedServices.vercel && (
+                      <span className="inline-flex items-center gap-1 text-[9px] text-emerald-500 font-bold mt-2 font-mono">
+                        <Check className="h-3 w-3" /> VERIFIED / تَمَّ التَّفْعِيلْ
+                      </span>
+                    )}
+                  </div>
+
+                  {/* Mail item 2: Render */}
+                  <div 
+                    onClick={() => setSelectedMailIdx(1)}
+                    className={`p-3.5 transition cursor-pointer text-right transition-all duration-150 ${
+                      selectedMailIdx === 1 
+                        ? "bg-white dark:bg-gray-900 border-r-4 border-indigo-500 shadow-xs" 
+                        : "hover:bg-white/40 dark:hover:bg-gray-900/40"
+                    }`}
+                  >
+                    <div className="flex justify-between items-center mb-1">
+                      <span className="text-[9px] text-gray-400 font-mono">5m ago</span>
+                      <span className="text-[10px] px-1.5 py-0.5 bg-indigo-500 text-white rounded font-mono font-bold">Render Mail</span>
+                    </div>
+                    <h4 className="font-sans font-black text-xs text-gray-900 dark:text-white truncate">
+                      🚀 رابط تفعيل ساندبوكس ريندر: {customInboxEmail}
+                    </h4>
+                    <p className="text-[10.5px] text-gray-450 dark:text-gray-400 truncate mt-1">
+                      {isAr ? "اضغط هنا لتفعيل الاستضافة المجانية المعزولة بسعة 512 ميجا بايت..." : "Verify sandbox instance and secure continuous deployment on Render..."}
+                    </p>
+                    {verifiedServices.render && (
+                      <span className="inline-flex items-center gap-1 text-[9px] text-emerald-500 font-bold mt-2 font-mono">
+                        <Check className="h-3 w-3" /> VERIFIED / تَمَّ التَّفْعِيلْ
+                      </span>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              {/* Mail body frame panel (7 cols) */}
+              <div className="md:col-span-7 border border-gray-150 dark:border-gray-800 rounded-2xl overflow-hidden flex flex-col h-[300px] bg-white dark:bg-gray-911">
+                {selectedMailIdx === null ? (
+                  <div className="flex-1 flex flex-col items-center justify-center p-6 text-center text-gray-400 space-y-2">
+                    <Mail className="h-10 w-10 text-gray-300 animate-pulse" />
+                    <span className="text-xs font-sans font-bold">
+                      {isAr ? "⚠️ اختر رسالة من القائمة لقراءتها وتفعيل حسابك" : "⚠️ Select a message from the list to read and activate"}
+                    </span>
+                    <p className="text-[10px] text-gray-400 max-w-xs">
+                      {isAr 
+                        ? `رسائل تفعيل ديناميكية مجهزة للعنوان: ${customInboxEmail}` 
+                        : `Verification emails dynamically generated for custom inbox address: ${customInboxEmail}`}
+                    </p>
+                  </div>
+                ) : (
+                  <div className="flex-1 flex flex-col">
+                    {/* Mail Header */}
+                    <div className="p-3 bg-gray-50 dark:bg-gray-902 border-b border-gray-100 dark:border-gray-800 text-right">
+                      <div className="flex justify-between items-center">
+                        <span className="text-[10px] font-mono text-gray-400 text-left">Time: Just now</span>
+                        <h4 className="font-sans font-black text-xs text-gray-900 dark:text-white">
+                          Subject / {selectedMailIdx === 0 ? "تفعيل حساب Vercel" : "تفعيل حساب Render"}
+                        </h4>
+                      </div>
+                      <div className="flex justify-between items-center mt-1.5" style={{ direction: 'ltr' }}>
+                        <span className="text-[10.5px] font-mono text-indigo-500 font-bold truncate">To: {customInboxEmail}</span>
+                        <span className="text-[10px] text-gray-400 truncate">From: {selectedMailIdx === 0 ? "Vercel Security <verify@vercel.com>" : "Render Team <noreply@render.com>"}</span>
+                      </div>
+                    </div>
+
+                    {/* Mail Content Box */}
+                    <div className="flex-1 p-5 overflow-y-auto text-left font-sans bg-gray-50/20 dark:bg-gray-950" style={{ direction: "ltr" }}>
+                      {selectedMailIdx === 0 ? (
+                        <div className="space-y-4">
+                          <div className="border border-indigo-100/50 bg-white dark:bg-gray-901 p-4 rounded-xl shadow-xs text-center space-y-3">
+                            <span className="inline-block px-2.5 py-0.5 bg-black text-white text-[9px] font-mono font-bold rounded">VERCEL RECOGNITION</span>
+                            <h3 className="font-sans font-black text-[15px] text-black dark:text-white leading-tight">
+                              Verify your email address to sign up
+                            </h3>
+                            <p className="text-xs text-gray-500 leading-relaxed">
+                              You used the temporary email <strong className="font-mono text-indigo-600">{customInboxEmail}</strong> to initiate free developer registration. Tap below to confirm and link Github.
+                            </p>
+                            
+                            <div className="py-2">
+                              {verifiedServices.vercel ? (
+                                <div className="inline-flex items-center gap-1 px-4 py-2 bg-emerald-500 text-white rounded-lg text-xs font-bold font-mono shadow-xs mx-auto">
+                                  <Check className="h-4 w-4" /> ACCOUNT ACTIVATED / تم التفعيل بنجاح
+                                </div>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setVerifiedServices(prev => ({ ...prev, vercel: true }));
+                                    setShowVerificationAlert({ active: true, service: "Vercel" });
+                                  }}
+                                  className="px-5 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-black cursor-pointer shadow-md shadow-indigo-500/10 transition mx-auto block"
+                                >
+                                  🔐 Confirm Email Address & Open Vercel Staging
+                                </button>
+                              )}
+                            </div>
+                            
+                            <p className="text-[10px] text-gray-400">
+                              This link is part of our learning sandbox and remains valid indefinitely. No pricing terms apply.
+                            </p>
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="space-y-4">
+                          <div className="border border-indigo-100/50 bg-white dark:bg-gray-901 p-4 rounded-xl shadow-xs text-center space-y-3">
+                            <span className="inline-block px-2.5 py-0.5 bg-indigo-600 text-white text-[9px] font-mono font-bold rounded">RENDER ACTIVE NODE</span>
+                            <h3 className="font-sans font-black text-[15px] text-gray-950 dark:text-white leading-tight">
+                              Confirm your Render Sandbox Account
+                            </h3>
+                            <p className="text-xs text-gray-500 leading-relaxed">
+                              Complete sign-up for <strong className="font-mono text-indigo-600">{customInboxEmail}</strong> to lease continuous deployment containers with static endpoints instantly.
+                            </p>
+
+                            <div className="py-2">
+                              {verifiedServices.render ? (
+                                <div className="inline-flex items-center gap-1 px-4 py-2 bg-emerald-500 text-white rounded-lg text-xs font-bold font-mono shadow-xs mx-auto">
+                                  <Check className="h-4 w-4" /> INSTANCE VERIFIED / مأكّد بنجاح
+                                </div>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setVerifiedServices(prev => ({ ...prev, render: true }));
+                                    setShowVerificationAlert({ active: true, service: "Render" });
+                                  }}
+                                  className="px-5 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-black cursor-pointer shadow-md shadow-indigo-500/10 transition mx-auto block"
+                                >
+                                  ⚡ Verify Staging & Allocate 512MB Free Node
+                                </button>
+                              )}
+                            </div>
+
+                            <p className="text-[10px] text-gray-450">
+                              SSL, HTTPS and auto-deployment from linked repository is fully unlocked. Safe sandbox testing mode.
+                            </p>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+
+            </div>
           </div>
 
           {/* Stance against bad actors, hackers and piracy */}

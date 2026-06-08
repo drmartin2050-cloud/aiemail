@@ -53,8 +53,6 @@ export function AddBookmarkModal({ isOpen, onClose, onSave, editingBookmark, fol
     setErrorMsg("");
   }, [editingBookmark, isOpen]);
 
-  if (!isOpen) return null;
-
   const handleAiAutoFill = async () => {
     if (!url.trim() || !url.startsWith("http")) {
       setErrorMsg(language === "ar" ? "يرجى إدخال رابط يبدأ بـ http:// أو https://" : "Please input a valid URL starting with http:// or https://");
@@ -77,14 +75,16 @@ export function AddBookmarkModal({ isOpen, onClose, onSave, editingBookmark, fol
   };
 
   useEffect(() => {
-    if (!editingBookmark && url && url.startsWith("http") && url.includes(".") && url.length > 10 && url !== lastAutofetchedUrl && !loadingAi && !title) {
+    if (isOpen && !editingBookmark && url && url.startsWith("http") && url.includes(".") && url.length > 10 && url !== lastAutofetchedUrl && !loadingAi && !title) {
       const handler = setTimeout(() => {
         setLastAutofetchedUrl(url);
         handleAiAutoFill();
       }, 1500);
       return () => clearTimeout(handler);
     }
-  }, [url, editingBookmark, lastAutofetchedUrl, loadingAi, title]);
+  }, [isOpen, url, editingBookmark, lastAutofetchedUrl, loadingAi, title]);
+
+  if (!isOpen) return null;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
