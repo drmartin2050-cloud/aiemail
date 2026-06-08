@@ -6,7 +6,7 @@
 import React from "react";
 import { Bookmark, CategoryType, Folder } from "../../types";
 import { useLanguage } from "../../contexts/LanguageContext";
-import { ExternalLink, Star, Edit, Trash2, AlertTriangle, BookOpen, Layers, Folder as FolderIcon, FolderPlus, Sparkles } from "lucide-react";
+import { ExternalLink, Star, Edit, Trash2, AlertTriangle, BookOpen, Layers, Folder as FolderIcon, FolderPlus, Sparkles, Eye } from "lucide-react";
 
 interface BookmarkCardProps {
   bookmark: Bookmark;
@@ -16,6 +16,7 @@ interface BookmarkCardProps {
   folders?: Folder[];
   onMoveToFolder?: (itemId: string, itemType: "bookmark" | "email", folderId: string | null) => void;
   onSmartFix?: (bookmark: Bookmark) => void;
+  onVisit?: (id: string) => void;
   isPreview?: boolean;
   isLoadingPreview?: boolean;
 }
@@ -28,6 +29,7 @@ export function BookmarkCard({
   folders, 
   onMoveToFolder, 
   onSmartFix,
+  onVisit,
   isPreview = false,
   isLoadingPreview = false
 }: BookmarkCardProps) {
@@ -148,7 +150,13 @@ export function BookmarkCard({
                 href={bookmark.url || "#"}
                 target="_blank"
                 rel="noopener noreferrer"
-                onClick={(e) => isPreview && e.preventDefault()}
+                onClick={(e) => {
+                  if (isPreview) {
+                    e.preventDefault();
+                  } else {
+                    if (onVisit) onVisit(bookmark.id);
+                  }
+                }}
                 className="text-xs font-mono text-indigo-600 dark:text-indigo-400 hover:text-indigo-700 dark:hover:text-indigo-300 hover:underline flex items-center gap-1 mt-1 break-all"
                 title={bookmark.url || ""}
               >
@@ -158,15 +166,32 @@ export function BookmarkCard({
             </div>
           </div>
 
-          {!isPreview && onToggleFavorite && (
-            <button
-              id={`btn_toggle_favorite_bookmark_${bookmark.id}`}
-              onClick={() => onToggleFavorite(bookmark)}
-              className={`p-1.5 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-800 transition cursor-pointer shrink-0 ${bookmark.favorite ? "text-amber-500 fill-amber-500" : "text-gray-400"}`}
-            >
-              <Star className="h-4.5 w-4.5" />
-            </button>
-          )}
+          <div className="flex items-center gap-1 shrink-0">
+            {bookmark.url && !isPreview && (
+              <button
+                id={`btn_preview_site_${bookmark.id}`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  if (onVisit) onVisit(bookmark.id);
+                  window.open(bookmark.url, "_blank");
+                }}
+                className="p-1.5 rounded-lg border border-indigo-100 dark:border-indigo-950/40 bg-indigo-50/50 hover:bg-indigo-100 dark:bg-indigo-950/20 dark:hover:bg-indigo-900/45 text-indigo-600 dark:text-indigo-400 transition cursor-pointer flex items-center justify-center shrink-0"
+                title={language === "ar" ? "معاينة سريعة للموقع في نافذة جديدة" : "Quick site preview in new tab"}
+              >
+                <Eye className="h-4 w-4" />
+              </button>
+            )}
+
+            {!isPreview && onToggleFavorite && (
+              <button
+                id={`btn_toggle_favorite_bookmark_${bookmark.id}`}
+                onClick={() => onToggleFavorite(bookmark)}
+                className={`p-1.5 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-800 transition cursor-pointer shrink-0 ${bookmark.favorite ? "text-amber-500 fill-amber-500" : "text-gray-400"}`}
+              >
+                <Star className="h-4.5 w-4.5" />
+              </button>
+            )}
+          </div>
         </div>
 
         {/* Description */}
@@ -224,6 +249,9 @@ export function BookmarkCard({
                 href={bookmark.url}
                 target="_blank"
                 rel="noopener noreferrer"
+                onClick={() => {
+                  if (onVisit) onVisit(bookmark.id);
+                }}
                 className="px-3 py-1.5 text-[11px] font-sans font-bold bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/40 dark:hover:bg-indigo-950/70 text-indigo-700 dark:text-indigo-400 rounded-xl border border-indigo-100/30 dark:border-indigo-950/50 transition flex items-center gap-1 select-none shrink-0 cursor-pointer"
                 title={language === "ar" ? "زيارة الموقع الرابط السريع" : "Visit URL"}
               >

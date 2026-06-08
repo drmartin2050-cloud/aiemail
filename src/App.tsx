@@ -59,6 +59,7 @@ function WorkspaceApp() {
     saveEmail,
     deleteEmail,
     registerEmailTouchPoint,
+    registerBookmarkVisit,
     saveFolder,
     saveTag,
     savePrompt,
@@ -431,6 +432,7 @@ function WorkspaceApp() {
                     onDeleteEmail={deleteEmail}
                     onToggleEmailFavorite={handleToggleEmailFork}
                     onRecordEmailTouch={registerEmailTouchPoint}
+                    onRecordBookmarkVisit={registerBookmarkVisit}
                     auditAllSavedWebsites={auditAllSavedWebsites}
                     mergeDuplicates={mergeDuplicates}
                     onMoveToFolder={handleMoveToFolder}
@@ -475,6 +477,7 @@ function WorkspaceApp() {
                             folders={folders}
                             onMoveToFolder={handleMoveToFolder}
                             onSmartFix={(b) => setFixingBookmark(b)}
+                            onVisit={registerBookmarkVisit}
                           />
                         ))
                       )}

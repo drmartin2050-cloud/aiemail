@@ -3,9 +3,10 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { useLanguage } from "../../contexts/LanguageContext";
 import { AIPrompt } from "../../types";
+import { AIService } from "../../services/api";
 import { 
   Sparkles, Plus, Search, Filter, Copy, Check, Edit3, Trash2, 
   HelpCircle, RefreshCw, X, Save, Layers, User, ExternalLink, ArrowRight, BookOpen
@@ -37,6 +38,68 @@ export function PromptsManager({
   const [categoryAr, setCategoryAr] = useState("");
   const [categoryEn, setCategoryEn] = useState("");
 
+  const [arabicPromptText, setArabicPromptText] = useState("");
+  const [isTranslating, setIsTranslating] = useState(false);
+  const translationTimeoutRef = useRef<any>(null);
+  const lastTranslatedTextRef = useRef<string>("");
+
+  useEffect(() => {
+    if (!arabicPromptText.trim()) {
+      return;
+    }
+
+    if (arabicPromptText === lastTranslatedTextRef.current) {
+      return;
+    }
+
+    if (translationTimeoutRef.current) {
+      clearTimeout(translationTimeoutRef.current);
+    }
+
+    setIsTranslating(true);
+
+    translationTimeoutRef.current = setTimeout(async () => {
+      try {
+        const result = await AIService.translateText(arabicPromptText);
+        setPromptText(result);
+        lastTranslatedTextRef.current = arabicPromptText;
+      } catch (err) {
+        console.error("Auto translation error", err);
+      } finally {
+        setIsTranslating(false);
+      }
+    }, 1200);
+
+    return () => {
+      if (translationTimeoutRef.current) {
+        clearTimeout(translationTimeoutRef.current);
+      }
+    };
+  }, [arabicPromptText]);
+
+  const handleManualTranslate = async () => {
+    if (!arabicPromptText.trim()) {
+      triggerToast(isAr ? "الرجاء كتابة نص بالعربية أولاً للترجمة." : "Please type some Arabic text first to translate.");
+      return;
+    }
+
+    setIsTranslating(true);
+    if (translationTimeoutRef.current) {
+      clearTimeout(translationTimeoutRef.current);
+    }
+
+    try {
+      const result = await AIService.translateText(arabicPromptText);
+      setPromptText(result);
+      lastTranslatedTextRef.current = arabicPromptText;
+      triggerToast(isAr ? "✨ تمت الترجمة بنجاح ووفرنا التوكنز!" : "✨ Successfully translated while conserving tokens!");
+    } catch (err) {
+      triggerToast(isAr ? "خطأ في الاتصال بمترجم الذكاء الاصطناعي." : "Communication error with AI translator.");
+    } finally {
+      setIsTranslating(false);
+    }
+  };
+
   // Filter and search states
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedProvider, setSelectedProvider] = useState("all");
@@ -57,6 +120,8 @@ export function PromptsManager({
     setTitleAr(p.titleAr);
     setTitleEn(p.titleEn);
     setPromptText(p.promptText);
+    setArabicPromptText("");
+    lastTranslatedTextRef.current = "";
     setTargetProvider(p.targetProvider);
     setCategoryAr(p.categoryAr);
     setCategoryEn(p.categoryEn);
@@ -69,6 +134,8 @@ export function PromptsManager({
     setTitleAr("");
     setTitleEn("");
     setPromptText("");
+    setArabicPromptText("");
+    lastTranslatedTextRef.current = "";
     setTargetProvider("gemini");
     setCategoryAr("");
     setCategoryEn("");
@@ -330,22 +397,73 @@ export function PromptsManager({
               </div>
             </div>
 
-            {/* Prompt Content (Large Textarea in English) */}
-            <div>
-              <label className="block text-[11px] font-bold text-gray-500 dark:text-gray-400 mb-1.5 uppercase flex justify-between">
-                <span>{isAr ? "نص البرومبت بالإنجليزية *" : "Prompt Content in English (The main body to send to the AI) *"}</span>
-                <span className="text-[10px] text-amber-600 dark:text-amber-500 bg-amber-50 dark:bg-amber-950/20 px-2 py-0.5 rounded font-normal font-sans tracking-wide">
-                  {isAr ? "تنبيه: محركات الذكاء الاصطناعي تفضل دبر الأكواد باللغة الإنجليزية" : "Tip: Deep LLMs optimize highest on clean English syntaxes"}
-                </span>
-              </label>
-              <textarea
-                required
-                rows={4}
-                placeholder="Act as a professional analyst... (Write dynamic factors in English)"
-                value={promptText}
-                onChange={(e) => setPromptText(e.target.value)}
-                className="w-full px-3.5 py-2.5 rounded-xl border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-950 text-gray-900 dark:text-white font-mono text-xs focus:ring-2 focus:ring-indigo-500/30 text-left placeholder:font-sans"
-              />
+            {/* Prompt Content (Dual Area: Arabic Input Translation to English Prompt) */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4" id="prompts_translation_grid">
+              
+              {/* Arabic Typing Input Workspace */}
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <label className="block text-[11px] font-bold text-gray-500 dark:text-gray-400 uppercase">
+                    {isAr ? "اكتب البرومبت باللغة العربية للترجمة الفورية 🇸🇦" : "Type prompt in Arabic for instant translation 🇸🇦"}
+                  </label>
+                  <button
+                    type="button"
+                    onClick={handleManualTranslate}
+                    disabled={isTranslating}
+                    className="px-2 py-0.5 bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950 dark:hover:bg-indigo-900 border border-indigo-150 text-indigo-700 dark:text-indigo-400 rounded text-[10px] font-bold transition flex items-center gap-1 cursor-pointer select-none"
+                    title={isAr ? "ترجمة يدوية فورية" : "Manual translate now"}
+                  >
+                    {isTranslating ? (
+                      <RefreshCw className="h-2.5 w-2.5 animate-spin text-indigo-500" />
+                    ) : (
+                      <Sparkles className="h-2.5 w-2.5 text-indigo-500" />
+                    )}
+                    <span>{isAr ? "ترجم الآن ووفر توكنز ⚡" : "Translate now & save tokens ⚡"}</span>
+                  </button>
+                </div>
+                
+                <textarea
+                  rows={4}
+                  placeholder={isAr ? "اكتب باللغة العربية هنا، وسنقوم بترجمتها تلقائياً إلى الإنجليزية عند التوقف عن الكتابة بثانية للتوفير..." : "Write in Arabic here, we will translate it automatically 1.2s after you stop typing to conserve tokens..."}
+                  value={arabicPromptText}
+                  onChange={(e) => setArabicPromptText(e.target.value)}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-950 text-gray-900 dark:text-white font-sans text-xs focus:ring-2 focus:ring-indigo-500/30 text-right"
+                />
+              </div>
+
+              {/* English Output / Custom Edited Area */}
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <label className="block text-[11px] font-bold text-gray-500 dark:text-gray-400 uppercase flex items-center gap-1">
+                    <span>{isAr ? "البرومبت النهائي بالإنجليزية (المعتمد للإرسال) 🇺🇸 *" : "Final Prompt in English (Approved for sending to LLM) 🇺🇸 *"}</span>
+                  </label>
+                  
+                  {isTranslating ? (
+                    <span className="text-[10px] font-semibold text-amber-600 dark:text-amber-500 animate-pulse flex items-center gap-1">
+                      <RefreshCw className="h-2.5 w-2.5 animate-spin" />
+                      <span>{isAr ? "جاري الترجمة فوراً..." : "Translating..."}</span>
+                    </span>
+                  ) : arabicPromptText.trim() && promptText ? (
+                    <span className="text-[10px] font-bold text-emerald-600 dark:text-emerald-450 bg-emerald-50 dark:bg-emerald-950/20 px-2 py-0.5 rounded flex items-center gap-1">
+                      <Check className="h-2.5 w-2.5 text-emerald-500 animate-bounce" />
+                      <span>{isAr ? "جاهز وبأعلى جودة" : "Ready & Optimized"}</span>
+                    </span>
+                  ) : (
+                    <span className="text-[10px] text-gray-400 font-sans">
+                      {isAr ? "الترجمة تظهر هنا تلقائياً" : "Translation renders here"}
+                    </span>
+                  )}
+                </div>
+
+                <textarea
+                  required
+                  rows={4}
+                  placeholder="Act as a professional analyst... (English prompt text content)"
+                  value={promptText}
+                  onChange={(e) => setPromptText(e.target.value)}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-950 text-gray-900 dark:text-white font-mono text-xs focus:ring-2 focus:ring-indigo-500/30 text-left placeholder:font-sans"
+                />
+              </div>
             </div>
 
             {/* Submit Action Block */}

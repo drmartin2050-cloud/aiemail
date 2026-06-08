@@ -62,10 +62,12 @@ export function useWorkspace() {
 
     setLoading(true);
 
+    const emailKey = user.email ? user.email.toLowerCase().trim() : user.uid;
+
     // Setup active listeners to Firestore subcollections
-    const pathB = `users/${user.uid}/bookmarks`;
+    const pathB = `users/${emailKey}/bookmarks`;
     const unsubBookmarks = onSnapshot(
-      collection(db, "users", user.uid, "bookmarks"),
+      collection(db, "users", emailKey, "bookmarks"),
       (snapshot) => {
         const list: Bookmark[] = [];
         snapshot.forEach((doc) => {
@@ -78,9 +80,9 @@ export function useWorkspace() {
       }
     );
 
-    const pathE = `users/${user.uid}/emails`;
+    const pathE = `users/${emailKey}/emails`;
     const unsubEmails = onSnapshot(
-      collection(db, "users", user.uid, "emails"),
+      collection(db, "users", emailKey, "emails"),
       (snapshot) => {
         const list: EmailContact[] = [];
         snapshot.forEach((doc) => {
@@ -93,9 +95,9 @@ export function useWorkspace() {
       }
     );
 
-    const pathF = `users/${user.uid}/folders`;
+    const pathF = `users/${emailKey}/folders`;
     const unsubFolders = onSnapshot(
-      collection(db, "users", user.uid, "folders"),
+      collection(db, "users", emailKey, "folders"),
       (snapshot) => {
         const list: Folder[] = [];
         snapshot.forEach((doc) => {
@@ -108,9 +110,9 @@ export function useWorkspace() {
       }
     );
 
-    const pathT = `users/${user.uid}/tags`;
+    const pathT = `users/${emailKey}/tags`;
     const unsubTags = onSnapshot(
-      collection(db, "users", user.uid, "tags"),
+      collection(db, "users", emailKey, "tags"),
       (snapshot) => {
         const list: Tag[] = [];
         snapshot.forEach((doc) => {
@@ -123,9 +125,9 @@ export function useWorkspace() {
       }
     );
 
-    const pathP = `users/${user.uid}/prompts`;
+    const pathP = `users/${emailKey}/prompts`;
     const unsubPrompts = onSnapshot(
-      collection(db, "users", user.uid, "prompts"),
+      collection(db, "users", emailKey, "prompts"),
       (snapshot) => {
         const list: AIPrompt[] = [];
         snapshot.forEach((doc) => {
@@ -240,8 +242,9 @@ export function useWorkspace() {
       return saved;
     }
 
+    const emailKey = user.email ? user.email.toLowerCase().trim() : user.uid;
     const id = b.id || "b-" + Math.random().toString(36).substring(2, 9);
-    const path = `users/${user.uid}/bookmarks/${id}`;
+    const path = `users/${emailKey}/bookmarks/${id}`;
     const payload: Bookmark = {
       id,
       userId: user.uid,
@@ -254,12 +257,13 @@ export function useWorkspace() {
       folderId: b.folderId || undefined,
       isBroken: b.isBroken || false,
       faviconUrl: b.faviconUrl || undefined,
+      visitCount: b.visitCount || 0,
       createdAt: (b as any).createdAt || new Date().toISOString(),
       updatedAt: new Date().toISOString()
     };
 
     try {
-      await setDoc(doc(db, "users", user.uid, "bookmarks", id), payload);
+      await setDoc(doc(db, "users", emailKey, "bookmarks", id), payload);
       return payload;
     } catch (error) {
       handleFirestoreError(error, OperationType.WRITE, path);
@@ -281,9 +285,10 @@ export function useWorkspace() {
       return;
     }
 
-    const path = `users/${user.uid}/bookmarks/${id}`;
+    const emailKey = user.email ? user.email.toLowerCase().trim() : user.uid;
+    const path = `users/${emailKey}/bookmarks/${id}`;
     try {
-      await deleteDoc(doc(db, "users", user.uid, "bookmarks", id));
+      await deleteDoc(doc(db, "users", emailKey, "bookmarks", id));
     } catch (error) {
       handleFirestoreError(error, OperationType.DELETE, path);
     }
@@ -297,14 +302,15 @@ export function useWorkspace() {
       return saved;
     }
 
+    const emailKey = user.email ? user.email.toLowerCase().trim() : user.uid;
     const id = e.id || "e-" + Math.random().toString(36).substring(2, 9);
-    const path = `users/${user.uid}/emails/${id}`;
+    const path = `users/${emailKey}/emails/${id}`;
     const payload: EmailContact = {
       id,
       userId: user.uid,
       email: e.email,
       name: e.name || undefined,
-      domain: e.domain,
+      domain: e.domain || e.email.split("@")[1]?.toLowerCase() || "example.com",
       company: e.company || undefined,
       category: e.category,
       tags: e.tags || [],
@@ -321,7 +327,7 @@ export function useWorkspace() {
     };
 
     try {
-      await setDoc(doc(db, "users", user.uid, "emails", id), payload);
+      await setDoc(doc(db, "users", emailKey, "emails", id), payload);
       return payload;
     } catch (error) {
       handleFirestoreError(error, OperationType.WRITE, path);
@@ -342,9 +348,10 @@ export function useWorkspace() {
       return;
     }
 
-    const path = `users/${user.uid}/emails/${id}`;
+    const emailKey = user.email ? user.email.toLowerCase().trim() : user.uid;
+    const path = `users/${emailKey}/emails/${id}`;
     try {
-      await deleteDoc(doc(db, "users", user.uid, "emails", id));
+      await deleteDoc(doc(db, "users", emailKey, "emails", id));
     } catch (error) {
       handleFirestoreError(error, OperationType.DELETE, path);
     }
@@ -358,8 +365,9 @@ export function useWorkspace() {
       return saved;
     }
 
+    const emailKey = user.email ? user.email.toLowerCase().trim() : user.uid;
     const id = f.id || "f-" + Math.random().toString(36).substring(2, 9);
-    const path = `users/${user.uid}/folders/${id}`;
+    const path = `users/${emailKey}/folders/${id}`;
     const payload: Folder = {
       id,
       userId: user.uid,
@@ -370,7 +378,7 @@ export function useWorkspace() {
     };
 
     try {
-      await setDoc(doc(db, "users", user.uid, "folders", id), payload);
+      await setDoc(doc(db, "users", emailKey, "folders", id), payload);
       return payload;
     } catch (error) {
       handleFirestoreError(error, OperationType.WRITE, path);
@@ -384,8 +392,9 @@ export function useWorkspace() {
       return saved;
     }
 
+    const emailKey = user.email ? user.email.toLowerCase().trim() : user.uid;
     const id = t.id || "t-" + Math.random().toString(36).substring(2, 9);
-    const path = `users/${user.uid}/tags/${id}`;
+    const path = `users/${emailKey}/tags/${id}`;
     const payload: Tag = {
       id,
       userId: user.uid,
@@ -394,7 +403,7 @@ export function useWorkspace() {
     };
 
     try {
-      await setDoc(doc(db, "users", user.uid, "tags", id), payload);
+      await setDoc(doc(db, "users", emailKey, "tags", id), payload);
       return payload;
     } catch (error) {
       handleFirestoreError(error, OperationType.WRITE, path);
@@ -452,6 +461,18 @@ export function useWorkspace() {
       await saveEmail(updated);
     }
   }, [emails, saveEmail]);
+
+  const registerBookmarkVisit = useCallback(async (id: string) => {
+    const bookmark = bookmarks.find((x) => x.id === id);
+    if (bookmark) {
+      const updated = {
+        ...bookmark,
+        visitCount: (bookmark.visitCount || 0) + 1,
+        updatedAt: new Date().toISOString()
+      };
+      await saveBookmark(updated);
+    }
+  }, [bookmarks, saveBookmark]);
 
   // 10. Audit System - Check links for response status
   const auditAllSavedWebsites = useCallback(async (): Promise<number> => {
@@ -595,8 +616,9 @@ export function useWorkspace() {
       return saved;
     }
 
+    const emailKey = user.email ? user.email.toLowerCase().trim() : user.uid;
     const id = p.id || "p-" + Math.random().toString(36).substring(2, 9);
-    const path = `users/${user.uid}/prompts/${id}`;
+    const path = `users/${emailKey}/prompts/${id}`;
     const payload: AIPrompt = {
       id,
       titleAr: p.titleAr,
@@ -609,7 +631,7 @@ export function useWorkspace() {
     };
 
     try {
-      await setDoc(doc(db, "users", user.uid, "prompts", id), payload);
+      await setDoc(doc(db, "users", emailKey, "prompts", id), payload);
       return payload;
     } catch (error) {
       handleFirestoreError(error, OperationType.WRITE, path);
@@ -623,9 +645,10 @@ export function useWorkspace() {
       return;
     }
 
-    const path = `users/${user.uid}/prompts/${id}`;
+    const emailKey = user.email ? user.email.toLowerCase().trim() : user.uid;
+    const path = `users/${emailKey}/prompts/${id}`;
     try {
-      await deleteDoc(doc(db, "users", user.uid, "prompts", id));
+      await deleteDoc(doc(db, "users", emailKey, "prompts", id));
     } catch (error) {
       handleFirestoreError(error, OperationType.DELETE, path);
     }
@@ -655,6 +678,7 @@ export function useWorkspace() {
     purgeEmailPermanently,
     clearTrashBin,
     registerEmailTouchPoint,
+    registerBookmarkVisit,
     auditAllSavedWebsites,
     importBookmarksHTML,
     mergeDuplicates

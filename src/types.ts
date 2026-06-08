@@ -29,6 +29,7 @@ export interface Bookmark {
   folderId?: string;
   isBroken?: boolean;
   faviconUrl?: string;
+  visitCount?: number;
   createdAt: string;
   updatedAt: string;
 }

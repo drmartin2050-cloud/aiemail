@@ -12,7 +12,7 @@ import { Save, X, Loader2, Sparkles, CheckCircle2, AlertTriangle } from "lucide-
 interface AddEmailModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onSave: (e: Omit<EmailContact, "id" | "createdAt" | "updatedAt" | "domain" | "userId" | "verified" | "isDisposable" | "communicationCount"> & { id?: string }) => Promise<any>;
+  onSave: (e: Omit<EmailContact, "id" | "createdAt" | "updatedAt" | "userId"> & { id?: string; domain?: string; verified?: boolean; isDisposable?: boolean; communicationCount?: number }) => Promise<any>;
   editingContact?: EmailContact;
   folders?: Folder[];
 }
@@ -106,6 +106,35 @@ export function AddEmailModal({ isOpen, onClose, onSave, editingContact, folders
 
     setSubmitting(true);
     try {
+      let finalVerified = false;
+      let finalDisposable = false;
+      let finalDomain = email.trim().split("@")[1]?.toLowerCase() || "example.com";
+      let finalCompany = company;
+
+      // Automatically verify email if they didn't check it or if the email address input was customized
+      if (!validationResult || !validationResult.checked || email.trim().toLowerCase() !== (editingContact?.email || "").toLowerCase().trim()) {
+        try {
+          const results = await AIService.verifyEmail(email.trim());
+          finalVerified = results.valid;
+          finalDisposable = results.isDisposable;
+          finalDomain = results.domain;
+          if (results.company && !company) {
+            finalCompany = results.company;
+          }
+        } catch (err) {
+          // Robust heuristic fallback on connection drops
+          const splits = email.trim().split("@");
+          const domainVal = splits[1]?.toLowerCase() || "example.com";
+          finalDisposable = domainVal === "yopmail.com" || domainVal === "mailinator.com" || domainVal.includes("temp");
+          finalVerified = !finalDisposable && email.includes("@") && email.includes(".");
+          finalDomain = domainVal;
+        }
+      } else {
+        finalVerified = validationResult.valid;
+        finalDisposable = validationResult.isDisposable;
+        finalDomain = validationResult.domain;
+      }
+
       const parsedTags = tagsInput
         .split(",")
         .map(ts => ts.trim().toLowerCase())
@@ -115,13 +144,17 @@ export function AddEmailModal({ isOpen, onClose, onSave, editingContact, folders
         id: editingContact?.id,
         email: email.trim(),
         name: name.trim() || undefined,
-        company: company.trim() || undefined,
+        company: finalCompany.trim() || undefined,
         category,
         priority,
         tags: parsedTags,
         notes: notes.trim() || undefined,
         favorite,
-        folderId: folderId || undefined
+        folderId: folderId || undefined,
+        domain: finalDomain,
+        verified: finalVerified,
+        isDisposable: finalDisposable,
+        communicationCount: editingContact?.communicationCount || 0
       });
       onClose();
     } catch (err: any) {

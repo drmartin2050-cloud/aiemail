@@ -33,6 +33,7 @@ interface DashboardProps {
   mergeDuplicates: () => Promise<any>;
   onMoveToFolder?: (itemId: string, itemType: "bookmark" | "email", folderId: string | null) => void;
   onSmartFix?: (bookmark: Bookmark) => void;
+  onRecordBookmarkVisit?: (id: string) => void;
   onAddPresetBookmark: (b: Omit<Bookmark, "id" | "createdAt" | "updatedAt" | "userId">) => Promise<any>;
 }
 
@@ -55,6 +56,7 @@ export function Dashboard({
   mergeDuplicates,
   onMoveToFolder,
   onSmartFix,
+  onRecordBookmarkVisit,
   onAddPresetBookmark
 }: DashboardProps) {
   const { t, language, dir } = useLanguage();
@@ -253,6 +255,136 @@ export function Dashboard({
         onAddPresetBookmark={onAddPresetBookmark}
       />
 
+      {/* QUICK STATS & PRODUCTIVITY PATTERNS WIDGET */}
+      <section id="dashboard_quick_stats_widget" className="bg-gradient-to-br from-indigo-50/40 via-white to-emerald-50/10 dark:from-gray-900 dark:via-gray-900 dark:to-emerald-950/10 border border-gray-200 dark:border-gray-800 rounded-2xl p-6 shadow-sm">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-4 border-b border-gray-150/40 dark:border-gray-800 pb-4">
+          <div>
+            <div className="flex items-center gap-2 text-indigo-600 dark:text-indigo-400">
+              <Sparkles className="h-5 w-5 animate-spin-slow" />
+              <h2 className="font-sans font-bold text-base text-gray-950 dark:text-white">
+                {language === "ar" ? "إحصائيات سريعة وأنماط الإنتاجية اليومية ✨" : "Quick Stats & Daily Productivity Patterns ✨"}
+              </h2>
+            </div>
+            <p className="text-[11px] text-gray-450 dark:text-gray-450 font-sans mt-0.5">
+              {language === "ar" ? "تحليل مبني على تكرار زيارة مواقعك المفضلة وأنشط اتصالات البريد الإلكتروني الفعالة." : "High-level diagnostic overview showing your most heavily visited web nodes and active contact threads."}
+            </p>
+          </div>
+          
+          <div className="flex items-center gap-1.5 self-start md:self-auto">
+            <span className="text-[10px] font-bold text-indigo-600 dark:text-indigo-400 bg-indigo-50 dark:bg-indigo-950/50 border border-indigo-150/20 px-2.5 py-1 rounded-md">
+              {language === "ar" ? "تحليل فوري للمنصة" : "Realtime Platform Analytics"}
+            </span>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+          {/* Column 1: Most Frequently Visited Bookmarks */}
+          <div className="space-y-3" id="stats_frequent_bookmarks_col">
+            <h4 className="text-xs font-black uppercase text-gray-450 dark:text-gray-450 font-sans flex items-center gap-1.5">
+              <span className="h-1.5 w-1.5 bg-indigo-500 rounded-full"></span>
+              {language === "ar" ? "المواقع الأكثر زيارة 🌟" : "Top Visited Bookmarks 🌟"}
+            </h4>
+
+            <div className="space-y-2">
+              {bookmarks.filter(b => (b.visitCount || 0) > 0).length === 0 ? (
+                <div className="text-center py-6 bg-gray-50/50 dark:bg-gray-850/10 rounded-xl border border-gray-150/70 border-dashed">
+                  <p className="text-[11px] text-gray-400 italic">
+                    {language === "ar" ? "ابدأ بزيارة المواقع لتوليد التحليلات!" : "Start visiting links to track analytics!"}
+                  </p>
+                </div>
+              ) : (
+                bookmarks
+                  .slice()
+                  .sort((a, b) => (b.visitCount || 0) - (a.visitCount || 0))
+                  .slice(0, 3)
+                  .map((b, idx) => (
+                    <div 
+                      key={b.id} 
+                      className="flex items-center justify-between p-3 rounded-xl bg-white dark:bg-gray-955 border border-gray-150/40 dark:border-gray-800 shadow-sm hover:border-indigo-150 dark:hover:border-indigo-900/60 transition group"
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <span className="text-[11px] font-sans font-bold text-gray-45 w-4 shrink-0">
+                          #{idx + 1}
+                        </span>
+                        {b.faviconUrl ? (
+                          <img src={b.faviconUrl} alt="" referrerPolicy="no-referrer" className="h-5 w-5 rounded object-cover shrink-0" />
+                        ) : (
+                          <div className="p-1 rounded bg-gray-50 dark:bg-gray-800 text-indigo-500 shrink-0">
+                            <BookMarked className="h-3 w-3" />
+                          </div>
+                        )}
+                        <div className="min-w-0">
+                          <p className="text-xs font-bold text-gray-900 dark:text-white truncate" title={b.title}>
+                            {b.title || b.url}
+                          </p>
+                          <p className="text-[10px] text-gray-400 truncate max-w-[200px]" title={b.url}>
+                            {b.url}
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <span className="text-[10px] font-bold text-indigo-700 dark:text-indigo-350 bg-indigo-50 dark:bg-indigo-950 px-2 py-0.5 rounded-full font-mono">
+                          {b.visitCount || 0} {language === "ar" ? "زيارات" : "visits"}
+                        </span>
+                      </div>
+                    </div>
+                  ))
+              )}
+            </div>
+          </div>
+
+          {/* Column 2: Active Email Threads */}
+          <div className="space-y-3" id="stats_active_emails_col">
+            <h4 className="text-xs font-black uppercase text-gray-450 dark:text-gray-450 font-sans flex items-center gap-1.5">
+              <span className="h-1.5 w-1.5 bg-emerald-500 rounded-full"></span>
+              {language === "ar" ? "الاتصالات البريدية الأكثر تفاعلاً 📧" : "Active Email Threads 📧"}
+            </h4>
+
+            <div className="space-y-2">
+              {emails.filter(e => (e.communicationCount || 0) > 0).length === 0 ? (
+                <div className="text-center py-6 bg-gray-50/50 dark:bg-gray-850/10 rounded-xl border border-gray-150/70 border-dashed">
+                  <p className="text-[11px] text-gray-400 italic">
+                    {language === "ar" ? "لا اتصالات مسجلة بعد. استخدم 'تسجيل التواصل' لتبدأ!" : "No logged touchpoints. Click record interaction on contacts!"}
+                  </p>
+                </div>
+              ) : (
+                emails
+                  .slice()
+                  .sort((a, b) => (b.communicationCount || 0) - (a.communicationCount || 0))
+                  .slice(0, 3)
+                  .map((e, idx) => (
+                    <div 
+                      key={e.id} 
+                      className="flex items-center justify-between p-3 rounded-xl bg-white dark:bg-gray-955 border border-gray-150/40 dark:border-gray-800 shadow-sm hover:border-emerald-150 dark:hover:border-emerald-900/60 transition group"
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <span className="text-[11px] font-sans font-bold text-gray-45 w-4 shrink-0">
+                          #{idx + 1}
+                        </span>
+                        <div className="min-w-0">
+                          <p className="text-xs font-bold text-gray-900 dark:text-white truncate" title={e.name || e.email}>
+                            {e.name || e.email.split("@")[0]}
+                          </p>
+                          <p className="text-[10px] text-gray-400 truncate max-w-[200px]" title={e.email}>
+                            {e.email}
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <span className="text-[10px] font-bold text-emerald-700 dark:text-emerald-350 bg-emerald-50 dark:bg-emerald-950 px-2 py-0.5 rounded-full font-mono">
+                          {e.communicationCount || 0} {language === "ar" ? "تواصل" : "pings"}
+                        </span>
+                      </div>
+                    </div>
+                  ))
+              )}
+            </div>
+          </div>
+        </div>
+      </section>
+
       {/* Double Deck Grid: Recent websites vs. Recent Contacts */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6" id="dashboard_recent_split_decks">
         
@@ -289,6 +421,7 @@ export function Dashboard({
                   folders={folders}
                   onMoveToFolder={onMoveToFolder}
                   onSmartFix={onSmartFix}
+                  onVisit={onRecordBookmarkVisit}
                 />
               ))
             )}

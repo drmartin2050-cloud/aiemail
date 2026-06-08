@@ -549,6 +549,39 @@ app.post("/api/gemini/fix-broken-url", async (req: Request, res: Response): Prom
 });
 
 // ==========================================
+// API ROUTE 6: ARABIC TO ENGLISH TRANSLATOR (TOKEN-OPTIMIZED)
+// ==========================================
+app.post("/api/gemini/translate", async (req: Request, res: Response): Promise<void> => {
+  const { text } = req.body;
+  if (!text || !text.trim()) {
+    res.json({ translatedText: "" });
+    return;
+  }
+
+  if (!ai) {
+    // Elegant local fallback if AI is unconfigured
+    res.json({ 
+      translatedText: `${text}\n\n[Translation Offline Fallback: Please configure server keys]`
+    });
+    return;
+  }
+
+  try {
+    const prompt = `Translate the following text from Arabic to professional, prompt-engineering grade English. Ensure any variable placeholders like [name], [arg], etc. are preserved. Output ONLY the translated English text. Do not wrap in quotes or add preamble:\n\n${text.trim()}`;
+    
+    const response = await ai.models.generateContent({
+      model: "gemini-2.5-flash",
+      contents: prompt,
+    });
+
+    res.json({ translatedText: (response.text || "").trim() });
+  } catch (err) {
+    console.error("Translation router fail:", err);
+    res.status(500).json({ error: "Translation request failed" });
+  }
+});
+
+// ==========================================
 // STATIC ASSETS & VITE MIDDLEWARE INTERPOLATOR
 // ==========================================
 async function startServer() {

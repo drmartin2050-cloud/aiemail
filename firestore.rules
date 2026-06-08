@@ -30,7 +30,10 @@ service cloud.firestore {
 
     // Let's allow either a verified user email, or fallback to standard isSignedIn in dev
     function isOwner(userId) {
-      return isSignedIn() && request.auth.uid == userId;
+      return isSignedIn() && (
+        request.auth.uid == userId ||
+        (request.auth.token.email != null && request.auth.token.email.toLowerCase() == userId)
+      );
     }
 
     // Entity Schemas (Pillar 2)

@@ -227,4 +227,24 @@ export class AIService {
       };
     }
   }
+
+  // 6. Translator (Arabic to English)
+  static async translateText(text: string): Promise<string> {
+    try {
+      const response = await fetch("/api/gemini/translate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text })
+      });
+      if (response.ok) {
+        const data = await response.json();
+        return data.translatedText || "";
+      }
+      throw new Error("Proxy translation failed");
+    } catch (err) {
+      console.warn("API Service fallback triggered for translateText:", err);
+      // Client-side very basic text fallback
+      return text + "\n[Offline translation fallback]";
+    }
+  }
 }
