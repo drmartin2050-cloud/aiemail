@@ -582,6 +582,148 @@ app.post("/api/gemini/translate", async (req: Request, res: Response): Promise<v
 });
 
 // ==========================================
+// API ROUTE 7: TEMP MAIL PROXY (To bypass CORS/Blocked access to 1secmail)
+// ==========================================
+const PROXY_HEADERS = {
+  "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+  "Accept": "application/json, text/plain, */*",
+  "Accept-Language": "en-US,en;q=0.9",
+  "Cache-Control": "no-cache"
+};
+
+async function fetchWithFallback(targetUrl: string): Promise<any> {
+  const proxies = [
+    // 1. CorsProxy.io (Fixed format: no url= parameter)
+    {
+      name: "CorsProxy.io",
+      url: `https://corsproxy.io/?${encodeURIComponent(targetUrl)}`,
+      type: "raw"
+    },
+    // 2. AllOrigins Raw
+    {
+      name: "AllOrigins_Raw",
+      url: `https://api.allorigins.win/raw?url=${encodeURIComponent(targetUrl)}`,
+      type: "raw"
+    },
+    // 3. AllOrigins Get JSON Wrapper (excellent fallback)
+    {
+      name: "AllOrigins_Get",
+      url: `https://api.allorigins.win/get?url=${encodeURIComponent(targetUrl)}`,
+      type: "json_wrapper"
+    },
+    // 4. CodeTabs Proxy (Highly stable for simple JSON endpoints)
+    {
+      name: "CodeTabs",
+      url: `https://api.codetabs.com/v1/proxy?quest=${encodeURIComponent(targetUrl)}`,
+      type: "raw"
+    },
+    // 5. ThingProxy (Very reliable for API requests)
+    {
+      name: "ThingProxy",
+      url: `https://thingproxy.freeboard.io/fetch/${targetUrl}`,
+      type: "raw"
+    }
+  ];
+
+  for (const proxy of proxies) {
+    try {
+      console.log(`Trying proxy ${proxy.name} for target: ${targetUrl}`);
+      // Set a short timeout (4 seconds) so we don't hang if one proxy is slow
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 4000);
+
+      const res = await fetch(proxy.url, { 
+        headers: PROXY_HEADERS,
+        signal: controller.signal
+      });
+      clearTimeout(timeoutId);
+
+      if (res.ok) {
+        if (proxy.type === "json_wrapper") {
+          const wrapper = await res.json();
+          if (wrapper && wrapper.contents) {
+            try {
+              const data = JSON.parse(wrapper.contents);
+              console.log(`Successfully fetched and parsed data via JSON wrapper using ${proxy.name}`);
+              return data;
+            } catch (pErr) {
+              if (typeof wrapper.contents === "object") {
+                return wrapper.contents;
+              }
+              console.warn(`AllOrigins wrapper contents failed to parse:`, pErr);
+            }
+          }
+        } else {
+          const text = await res.text();
+          try {
+            const data = JSON.parse(text);
+            console.log(`Successfully fetched and parsed raw data using proxy ${proxy.name}`);
+            return data;
+          } catch (jsonErr) {
+            console.warn(`Proxy ${proxy.name} returned non-JSON text content:`, text.substring(0, 100));
+          }
+        }
+      } else {
+        console.warn(`Proxy ${proxy.name} returned status ${res.status}`);
+      }
+    } catch (err) {
+      console.warn(`Proxy ${proxy.name} query failed:`, err);
+    }
+  }
+
+  // Last resort: Direct fallback
+  console.log(`All proxies failed. Trying Direct fetch from Cloud Run container for target: ${targetUrl}`);
+  const directRes = await fetch(targetUrl, { headers: PROXY_HEADERS });
+  if (!directRes.ok) {
+    throw new Error(`Direct endpoint query failed with status: ${directRes.status}`);
+  }
+  return await directRes.json();
+}
+
+app.get("/api/temp-mail/domains", async (req: Request, res: Response): Promise<void> => {
+  try {
+    const data = await fetchWithFallback("https://www.1secmail.com/api/v1/?action=getDomainList");
+    res.json(data);
+  } catch (err: any) {
+    console.error("Domains proxy fetch error:", err);
+    // Return standard fallback domains if 1secmail fails
+    res.json(["1secmail.com", "1secmail.org", "1secmail.net", "wwjmp.com", "boximail.com"]);
+  }
+});
+
+app.get("/api/temp-mail/messages", async (req: Request, res: Response): Promise<void> => {
+  const { login, domain } = req.query;
+  if (!login || !domain) {
+    res.status(400).json({ error: "Missing login or domain parameter" });
+    return;
+  }
+  try {
+    const targetUrl = `https://www.1secmail.com/api/v1/?action=getMessagesList&login=${encodeURIComponent(login as string)}&domain=${encodeURIComponent(domain as string)}`;
+    const data = await fetchWithFallback(targetUrl);
+    res.json(data);
+  } catch (err: any) {
+    console.error("Messages proxy fetch error:", err);
+    res.status(500).json({ error: "Failed to fetch messages list from remote temp mail server" });
+  }
+});
+
+app.get("/api/temp-mail/message", async (req: Request, res: Response): Promise<void> => {
+  const { login, domain, id } = req.query;
+  if (!login || !domain || !id) {
+    res.status(400).json({ error: "Missing login, domain, or id parameter" });
+    return;
+  }
+  try {
+    const targetUrl = `https://www.1secmail.com/api/v1/?action=readMessage&login=${encodeURIComponent(login as string)}&domain=${encodeURIComponent(domain as string)}&id=${encodeURIComponent(id as string)}`;
+    const data = await fetchWithFallback(targetUrl);
+    res.json(data);
+  } catch (err: any) {
+    console.error("Message detail proxy fetch error:", err);
+    res.status(500).json({ error: "Failed to fetch message details" });
+  }
+});
+
+// ==========================================
 // STATIC ASSETS & VITE MIDDLEWARE INTERPOLATOR
 // ==========================================
 async function startServer() {
