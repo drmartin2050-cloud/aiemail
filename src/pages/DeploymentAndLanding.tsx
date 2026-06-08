@@ -3,14 +3,17 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import { useLanguage } from "../contexts/LanguageContext";
 import { 
   Globe, Cloud, Github, Cpu, FileCode, CheckCircle2, Copy, 
   Terminal, Server, Zap, ArrowRight, ExternalLink, Sparkles, 
   Laptop, ShieldCheck, Database, Layers, CheckSquare, RefreshCw, Star, Info,
-  Mail, MailOpen, Inbox, Check
+  Mail, MailOpen, Inbox, Check, Link2, PlusCircle, Trash, Folders, Heart
 } from "lucide-react";
+import { BookmarkCard } from "../components/bookmarks/BookmarkCard";
+import { LocalDB } from "../services/db";
+import { Bookmark, CategoryType } from "../types";
 
 export function DeploymentAndLanding() {
   const { language } = useLanguage();
@@ -18,6 +21,116 @@ export function DeploymentAndLanding() {
 
   const [copiedPrompt, setCopiedPrompt] = useState(false);
   const [activeTab, setActiveTab] = useState<"landing" | "deploy" | "presets" | "prompt" | "cloud-portal">("cloud-portal");
+
+  // Real-world quick bookmark states
+  const [sessionBookmarks, setSessionBookmarks] = useState<Bookmark[]>([]);
+  const [newUrl, setNewUrl] = useState("");
+  const [newTitle, setNewTitle] = useState("");
+  const [newDesc, setNewDesc] = useState("");
+  const [newCategory, setNewCategory] = useState<CategoryType>(CategoryType.TECH);
+  const [newTagsInput, setNewTagsInput] = useState("");
+  const [registryError, setRegistryError] = useState("");
+  const [registrySuccess, setRegistrySuccess] = useState("");
+  const [filterCategory, setFilterCategory] = useState<string>("ALL");
+
+  // Load existing bookmarks
+  useEffect(() => {
+    const fetchB = async () => {
+      try {
+        const list = await LocalDB.getBookmarks();
+        setSessionBookmarks(list);
+      } catch (err) {
+        console.error("Error loading bookmarks:", err);
+      }
+    };
+    fetchB();
+  }, []);
+
+  const handleQuickRegister = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setRegistryError("");
+    setRegistrySuccess("");
+
+    if (!newUrl) {
+      setRegistryError(isAr ? "⚠️ يرجى إدخال عنوان URL للموقع" : "⚠️ Please enter a site URL");
+      return;
+    }
+
+    let urlToSave = newUrl.trim();
+    if (!/^https?:\/\//i.test(urlToSave)) {
+      urlToSave = "https://" + urlToSave;
+    }
+
+    try {
+      // Validate url
+      new URL(urlToSave);
+    } catch {
+      setRegistryError(isAr ? "⚠️ عنوان URL غير صالح. يرجى التأكد من كتابته بشكل صحيح." : "⚠️ Invalid URL format. Please enter a valid address.");
+      return;
+    }
+
+    const titleToSave = newTitle.trim() || urlToSave.replace(/^https?:\/\/(www\.)?/, "").split("/")[0];
+    const descToSave = newDesc.trim() || (isAr ? "موقع تم تسجيله سريعاً عبر بوابة الاستضافة السحابية." : "Site quickly registered via Cloud Hosting Portal.");
+    
+    const parsedTags = newTagsInput
+      .split(",")
+      .map(t => t.trim().toLowerCase())
+      .filter(t => t.length > 0);
+
+    const domain = urlToSave.replace(/^https?:\/\/(www\.)?/, "").split("/")[0];
+    const faviconUrl = `https://www.google.com/s2/favicons?domain=${domain}&sz=128`;
+
+    const freshBookmark: Omit<Bookmark, "id" | "createdAt" | "updatedAt"> = {
+      userId: "default-user",
+      url: urlToSave,
+      title: titleToSave,
+      description: descToSave,
+      category: newCategory,
+      tags: parsedTags.length > 0 ? parsedTags : ["cloud-registered"],
+      favorite: false,
+      isBroken: false,
+      faviconUrl,
+    };
+
+    try {
+      const saved = await LocalDB.saveBookmark(freshBookmark);
+      setSessionBookmarks(prev => [saved, ...prev]);
+      setNewUrl("");
+      setNewTitle("");
+      setNewDesc("");
+      setNewTagsInput("");
+      setNewCategory(CategoryType.TECH);
+      setRegistrySuccess(isAr ? "🎉 تم تسجيل المرجعية للموقع بنجاح في النظام!" : "🎉 Bookmark registered successfully in system database!");
+      
+      // Auto dismiss success toast
+      setTimeout(() => {
+        setRegistrySuccess("");
+      }, 4000);
+    } catch (err) {
+      setRegistryError(isAr ? "❌ فشل حفظ المرجعية في النظام." : "❌ Failed to save bookmark to database.");
+    }
+  };
+
+  const handleDeleteBookmark = async (id: string) => {
+    try {
+      // Direct removal from list
+      const updated = sessionBookmarks.filter(x => x.id !== id);
+      setSessionBookmarks(updated);
+      localStorage.setItem("sm_bookmarks", JSON.stringify(updated));
+    } catch (err) {
+      console.error(err);
+    }
+  };
+
+  const handleToggleFavorite = async (b: Bookmark) => {
+    try {
+      const updated = { ...b, favorite: !b.favorite };
+      const saved = await LocalDB.saveBookmark(updated);
+      setSessionBookmarks(prev => prev.map(x => x.id === b.id ? saved : x));
+    } catch (err) {
+      console.error(err);
+    }
+  };
 
   // Dynamic state for random temp email simulation
   const [tempInbox, setTempInbox] = useState<{ email: string; pass: string; ip: string; server: string } | null>(null);
@@ -388,36 +501,56 @@ TECH STACK RECOMMENDATION FOR RECONSTRUCTION:
                   <span>{isAr ? "⚡ توليد حزمة دخول آمنة وجديدة كلياً" : "⚡ Generate Fresh Sandbox Identity Packet"}</span>
                 </button>
 
-                <div className="grid grid-cols-2 gap-3" style={{ direction: "ltr" }}>
+                {/* Clear instructions on where to enter and login */}
+                <div className="text-right pb-1">
+                  <span className="text-[10.5px] font-black text-indigo-600 dark:text-indigo-400 block mb-1">
+                    {isAr ? "🔑 بوابات الدخول الرسمية ومواقع التحكم:" : "🔑 Official Cloud Dashboards & Login Portals:"}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-3 gap-2" style={{ direction: "ltr" }}>
                   <a
-                    href="https://render.com/register"
+                    href="https://dashboard.render.com/login"
                     target="_blank"
                     rel="no-referrer"
-                    className="flex items-center justify-center gap-1.5 p-2 bg-gray-50 hover:bg-indigo-50/20 dark:bg-gray-950 border border-gray-150 dark:border-gray-800 rounded-xl text-[11px] font-bold text-gray-700 dark:text-gray-300 transition"
+                    className="flex flex-col items-center justify-center gap-1 p-2 bg-indigo-50/40 hover:bg-indigo-100/40 dark:bg-gray-950/70 border border-indigo-100 dark:border-gray-800 rounded-xl text-[10.5px] font-bold text-indigo-700 dark:text-indigo-400 transition text-center"
+                    title="Render Login Dashboard"
                   >
-                    <span>Render Register</span>
-                    <ExternalLink className="h-3.5 w-3.5" />
+                    <Server className="h-4 w-4 text-indigo-500" />
+                    <span>Render Login</span>
                   </a>
 
                   <a
-                     href="https://vercel.com/signup"
-                     target="_blank"
-                     rel="no-referrer"
-                     className="flex items-center justify-center gap-1.5 p-2 bg-gray-55 bg-gray-50 hover:bg-indigo-50/20 dark:bg-gray-950 border border-gray-150 dark:border-gray-800 rounded-xl text-[11px] font-bold text-gray-700 dark:text-gray-300 transition"
+                    href="https://vercel.com/login"
+                    target="_blank"
+                    rel="no-referrer"
+                    className="flex flex-col items-center justify-center gap-1 p-2 bg-indigo-50/40 hover:bg-indigo-100/40 dark:bg-gray-950/70 border border-indigo-100 dark:border-gray-800 rounded-xl text-[10.5px] font-bold text-indigo-700 dark:text-indigo-400 transition text-center"
+                    title="Vercel Login Dashboard"
                   >
-                    <span>Vercel SignUp</span>
-                    <ExternalLink className="h-3.5 w-3.5" />
+                    <ExternalLink className="h-4 w-4 text-indigo-500" />
+                    <span>Vercel Login</span>
+                  </a>
+
+                  <a
+                    href="https://github.com/login"
+                    target="_blank"
+                    rel="no-referrer"
+                    className="flex flex-col items-center justify-center gap-1 p-2 bg-gray-50 hover:bg-gray-100 dark:bg-gray-950 border border-gray-150 dark:border-gray-800 rounded-xl text-[10.5px] font-bold text-gray-700 dark:text-gray-300 transition text-center"
+                    title="GitHub Client Link"
+                  >
+                    <Github className="h-4 w-4 text-gray-700 dark:text-gray-400" />
+                    <span>GitHub SSO</span>
                   </a>
                 </div>
               </div>
 
               {/* Secure explanation */}
               <div className="p-3.5 bg-indigo-50/40 dark:bg-indigo-950/20 border border-dashed border-indigo-200 dark:border-indigo-900 rounded-xl space-y-1 text-right">
-                <span className="font-bold text-xs text-indigo-700 dark:text-indigo-400 block">💡 {isAr ? "نصيحة ذهبية للحصول على دخول كلي مجاني بدون كروت:" : "Key Tip for Free Unlimited Cloud Learning:"}</span>
+                <span className="font-bold text-xs text-indigo-700 dark:text-indigo-400 block">💡 {isAr ? "كيف تسجل دخول وتبدأ العمل الحقيقي؟" : "How to login and start real operations?"}</span>
                 <p className="text-[11px] text-gray-500 leading-relaxed font-sans">
                   {isAr 
-                    ? "أسهل طريقة للحصول على دخول كامل مدى الحياة لـ Vercel و Render هو إنشاء حساب مجاني تماماً على موقع GitHub بنفس الإيميل المؤقت المولد بالأعلى. بعد ذلك، يمكنك بنقرة واحدة اختيار 'Sign in with GitHub' على كل من فيرسال وريندر، لتسجل دخول فوري كامل بدون مشاكل وبدون طلب أي بطاقات دفع!"
-                    : "The absolute easiest strategy for full cloud entrance is creating a free GitHub account using the generated sandbox email. Once created, you can register on Vercel or Render using 'Sign in with GitHub' which bypasses tedious form steps and security checks instantly!"}
+                    ? "التحقق المبدئي يتم تلقائياً بالبريد المؤقت المولد بالكامل. وبما أن فيرسال وريندر تستخدم الدخول الآمن الموحد، فمن الأفضل القيام بالتالي لضمان الوصول الكلي بنسبة 100%: أنشئ حساب GitHub مجاناً بالإيميل المؤقت المولد بالأعلى، ثم اضغط على (Render Login) أو (Vercel Login) بالأعلى واختر تسجيل بالـ GitHub لتخطي فحص الفيزا والدفع لتبدأ البناء فورا."
+                    : "After simulated activation, you can enter the live dashboards using standard single-sign-on. We suggest signing up to GitHub utilizing the temporary email, then clicking Render or Vercel login and selecting 'Sign in with GitHub' to bypass standard billing validation gates easily!"}
                 </p>
               </div>
 
@@ -786,6 +919,178 @@ TECH STACK RECOMMENDATION FOR RECONSTRUCTION:
                 )}
               </div>
 
+            </div>
+          </div>
+
+          {/* Real-World Quick Bookmark Registry Section */}
+          <div className="bg-white dark:bg-gray-901 border border-gray-150 dark:border-gray-800 rounded-3xl p-6 space-y-6 shadow-xs">
+            {/* Header */}
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-gray-100 dark:border-gray-800">
+              <div className="text-right w-full sm:w-auto">
+                <h3 className="font-sans font-black text-base text-gray-950 dark:text-white flex items-center justify-end gap-2">
+                  <span className="flex h-2.5 w-2.5 rounded-full bg-indigo-500 animate-pulse" />
+                  <span>{isAr ? "مسجل المواقع التفاعلي الحقيقي (الإضافة الفورية والاتصال)" : "Interactive Real-time Website Registry (Direct Connect)"}</span>
+                  <PlusCircle className="h-5 w-5 text-indigo-500" />
+                </h3>
+                <p className="text-xs text-gray-400 mt-1 font-sans">
+                  {isAr 
+                    ? "سجل واحفظ أي موقع ويب حقيقي الآن بدون أي محاكاة. المواقع تضاف فورياً للنظام لتجربة إنشاء الـ QR وضغط الحسابات."
+                    : "Register and persist any real website instantly into the live DB to test dynamic QR codes and mobile transfers."}
+                </p>
+              </div>
+            </div>
+
+            {/* Error & Success Feeds */}
+            {registryError && (
+              <div className="p-3 bg-rose-500/10 border border-rose-500/20 text-rose-600 dark:text-rose-450 rounded-xl text-xs text-right animate-bounce">
+                {registryError}
+              </div>
+            )}
+            {registrySuccess && (
+              <div className="p-3 bg-emerald-500/10 border border-emerald-500/20 text-emerald-600 dark:text-emerald-450 rounded-xl text-xs text-right">
+                {registrySuccess}
+              </div>
+            )}
+
+            {/* Grid forms and current listing */}
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+              {/* Left Column: Form (5 cols) */}
+              <form onSubmit={handleQuickRegister} className="lg:col-span-5 space-y-4 text-right">
+                <div className="bg-gray-50/50 dark:bg-gray-951 p-5 rounded-2xl border border-gray-150 dark:border-gray-800/80 space-y-3.5">
+                  <span className="text-[10px] bg-indigo-50 dark:bg-indigo-950 text-indigo-650 dark:text-indigo-400 px-2.5 py-1 rounded-lg font-mono font-black" style={{ direction: 'ltr' }}>
+                    QUICK REAL ADD ENGINE
+                  </span>
+                  
+                  {/* URL */}
+                  <div className="space-y-1">
+                    <label className="text-[11px] font-bold text-gray-450 block">{isAr ? "رابط الموقع (URL):" : "Website URL:"}</label>
+                    <div className="relative">
+                      <input 
+                        type="text"
+                        value={newUrl}
+                        onChange={(e) => setNewUrl(e.target.value)}
+                        placeholder="https://example.com"
+                        className="text-xs px-3.5 py-2.5 rounded-xl border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-901 text-gray-850 dark:text-gray-150 w-full text-left outline-none font-mono focus:ring-1 focus:ring-indigo-500 focus:border-indigo-500"
+                        style={{ direction: 'ltr' }}
+                      />
+                    </div>
+                  </div>
+
+                  {/* Title */}
+                  <div className="space-y-1">
+                    <label className="text-[11px] font-bold text-gray-450 block">{isAr ? "عنوان الموقع (اختياري):" : "Website Title (Optional):"}</label>
+                    <input 
+                      type="text"
+                      value={newTitle}
+                      onChange={(e) => setNewTitle(e.target.value)}
+                      placeholder={isAr ? "مثال: محرك بحث جوجل للبرمجيات" : "e.g., Google Search Portal"}
+                      className="text-xs px-3.5 py-2.5 rounded-xl border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-901 text-gray-850 dark:text-gray-150 w-full outline-none focus:ring-1 focus:ring-indigo-500 text-right"
+                    />
+                  </div>
+
+                  {/* Description */}
+                  <div className="space-y-1">
+                    <label className="text-[11px] font-bold text-gray-450 block">{isAr ? "وصف الموقع (اختياري):" : "Description (Optional):"}</label>
+                    <textarea 
+                      value={newDesc}
+                      onChange={(e) => setNewDesc(e.target.value)}
+                      placeholder={isAr ? "ما فائدة هذا الموقع؟" : "What is this website used for?"}
+                      className="text-xs px-3.5 py-2 rounded-xl border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-901 text-gray-850 dark:text-gray-150 w-full outline-none focus:ring-1 focus:ring-indigo-500 h-16 resize-none text-right"
+                    />
+                  </div>
+
+                  {/* Row of Category + Tags */}
+                  <div className="grid grid-cols-2 gap-3">
+                    <div className="space-y-1">
+                      <label className="text-[11px] font-bold text-gray-450 block">{isAr ? "القسم الفني:" : "System Category:"}</label>
+                      <select
+                        value={newCategory}
+                        onChange={(e) => setNewCategory(e.target.value as CategoryType)}
+                        className="text-xs px-2 py-2.5 rounded-xl border border-gray-200 dark:border-gray-850 bg-white dark:bg-gray-901 text-gray-850 dark:text-gray-150 w-full outline-none cursor-pointer text-right"
+                      >
+                        <option value={CategoryType.TECH}>{isAr ? "تقنية / مخرجات" : "Tech"}</option>
+                        <option value={CategoryType.STUDY}>{isAr ? "دراسة وأبحاث" : "Study"}</option>
+                        <option value={CategoryType.WORK}>{isAr ? "عمل ومشاريع" : "Work"}</option>
+                        <option value={CategoryType.ENTERTAINMENT}>{isAr ? "ترفيه وسوشيال" : "Entertainment"}</option>
+                        <option value={CategoryType.OTHER}>{isAr ? "روابط عامة أخرى" : "Other"}</option>
+                      </select>
+                    </div>
+
+                    <div className="space-y-1">
+                      <label className="text-[11px] font-bold text-gray-450 block">{isAr ? "الوسوم (comma):" : "Tags (comma-separated):"}</label>
+                      <input 
+                        type="text"
+                        value={newTagsInput}
+                        onChange={(e) => setNewTagsInput(e.target.value)}
+                        placeholder="dev, hosting, cloud"
+                        className="text-xs px-2.5 py-2.5 rounded-xl border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-901 text-gray-850 dark:text-gray-150 w-full outline-none focus:ring-1 focus:ring-indigo-500 text-left"
+                        style={{ direction: 'ltr' }}
+                      />
+                    </div>
+                  </div>
+
+                  <button
+                    type="submit"
+                    className="w-full py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-sans font-black transition cursor-pointer shadow-md mt-4 flex items-center justify-center gap-1.5"
+                  >
+                    <PlusCircle className="h-4 w-4" />
+                    <span>{isAr ? "تسجيل الموقع وحفظ المرجعية فوراً" : "Register Website & Persist"}</span>
+                  </button>
+                </div>
+              </form>
+
+              {/* Right Column: Active directory presentation (7 cols) */}
+              <div className="lg:col-span-7 space-y-4 flex flex-col min-h-[460px]">
+                {/* Category Filters inside listing */}
+                <div className="flex flex-wrap items-center justify-end gap-1 text-[11px] border-b border-gray-100 dark:border-gray-800 pb-3" style={{ direction: isAr ? 'rtl' : 'ltr' }}>
+                  <span className="font-bold text-gray-400 mr-1">{isAr ? "تصفية الفئات:" : "Filter:"}</span>
+                  {["ALL", ...Object.values(CategoryType)].map((cat) => (
+                    <button
+                      key={cat}
+                      type="button"
+                      onClick={() => setFilterCategory(cat)}
+                      className={`px-2 py-0.5 rounded-lg border text-[10px] font-sans transition cursor-pointer ${
+                        filterCategory === cat
+                          ? "bg-indigo-600 border-indigo-600 text-white font-bold"
+                          : "bg-gray-50 dark:bg-gray-950 border-gray-150 dark:border-gray-800 text-gray-505 hover:bg-gray-100 dark:hover:bg-gray-900"
+                      }`}
+                    >
+                      {cat === "ALL" ? (isAr ? "الكل" : "All") : cat}
+                    </button>
+                  ))}
+                </div>
+
+                {/* Display Grid of Current Registered Bookmarks */}
+                <div className="flex-1 overflow-y-auto space-y-3.5 pr-1.5 max-h-[410px]">
+                  {sessionBookmarks.filter(b => filterCategory === "ALL" || b.category === filterCategory).length === 0 ? (
+                    <div className="flex flex-col items-center justify-center p-12 text-center rounded-2xl bg-gray-50/50 dark:bg-gray-951 border border-dashed border-gray-150 dark:border-gray-800/80 h-full">
+                      <Layers className="h-8 w-8 text-gray-300 animate-pulse" />
+                      <h4 className="font-sans font-black text-xs text-gray-700 dark:text-gray-350 mt-3">
+                        {isAr ? "لا توجد روابط مسجلة حالياً لهذه الفئة" : "No registered bookmarks for this category"}
+                      </h4>
+                      <p className="text-[10px] text-gray-400 mt-1 max-w-xs leading-relaxed">
+                        {isAr 
+                          ? "أدخل رابطاً في النموذج الأيمن وقم بتسجيله لتراه فورياً في هذه القائمة." 
+                          : "Type a URL in the registry form on the left to add website models."}
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                      {sessionBookmarks
+                        .filter(b => filterCategory === "ALL" || b.category === filterCategory)
+                        .map((b) => (
+                          <div key={b.id} className="text-right">
+                            <BookmarkCard
+                              bookmark={b}
+                              onDelete={handleDeleteBookmark}
+                              onToggleFavorite={handleToggleFavorite}
+                            />
+                          </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
             </div>
           </div>
 
