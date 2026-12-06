@@ -12,6 +12,18 @@ import {
   Link2, Mail
 } from "lucide-react";
 
+function resolveTagHex(color?: string): string {
+  if (!color) return "#6366f1";
+  const trimmed = color.trim();
+  if (/^#[0-9a-f]{3,8}$/i.test(trimmed)) return trimmed;
+  if (trimmed.includes("emerald")) return "#10b981";
+  if (trimmed.includes("rose")) return "#f43f5e";
+  if (trimmed.includes("amber")) return "#f59e0b";
+  if (trimmed.includes("purple")) return "#a855f7";
+  if (trimmed.includes("blue")) return "#3b82f6";
+  return "#6366f1";
+}
+
 interface SidebarProps {
   activeSection: string;
   setActiveSection: (sec: string) => void;
@@ -425,6 +437,7 @@ export function Sidebar({
             ) : (
               tags.map((tag) => {
                 const isSel = selectedTag === tag.name;
+                const hex = resolveTagHex(tag.color);
                 return (
                   <button
                     key={tag.id}
@@ -432,14 +445,12 @@ export function Sidebar({
                     onClick={() => handleTagClick(tag.name)}
                     className="inline-flex items-center gap-1 px-2.5 py-1 text-[10px] font-mono leading-none rounded-full font-bold shadow-sm select-none cursor-pointer transition transform hover:scale-102 active:scale-98"
                     style={{
-                      backgroundColor: isSel 
-                        ? (tag.color ? `${tag.color}` : "rgba(99, 102, 241, 1)")
-                        : (tag.color ? `${tag.color}15` : "rgba(120, 120, 125, 0.15)"),
-                      border: `1px solid ${tag.color || "#888"}45`,
-                      color: isSel ? "#ffffff" : (tag.color || "rgba(100, 100, 105, 1)")
+                      backgroundColor: isSel ? hex : `${hex}20`,
+                      border: `1px solid ${hex}55`,
+                      color: isSel ? "#ffffff" : hex
                     }}
                   >
-                    <span className={`h-1.5 w-1.5 rounded-full ${isSel ? "bg-white" : ""}`} style={{ backgroundColor: isSel ? undefined : (tag.color || "#888") }} />
+                    <span className={`h-1.5 w-1.5 rounded-full ${isSel ? "bg-white" : ""}`} style={{ backgroundColor: isSel ? undefined : hex }} />
                     {tag.name}
                   </button>
                 );

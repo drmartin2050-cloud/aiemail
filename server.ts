@@ -5,6 +5,8 @@
 
 import express, { Request, Response } from "express";
 import path from "path";
+import dns from "dns/promises";
+import net from "net";
 import { GoogleGenAI } from "@google/genai";
 import { createServer as createViteServer } from "vite";
 import * as dotenv from "dotenv";
@@ -12,7 +14,7 @@ import * as dotenv from "dotenv";
 dotenv.config();
 
 const app = express();
-app.use(express.json());
+app.use(express.json({ limit: "2mb" }));
 
 const PORT = 3000;
 
@@ -25,21 +27,141 @@ if (API_KEY && API_KEY !== "MY_GEMINI_API_KEY") {
     ai = new GoogleGenAI({ apiKey: API_KEY });
     console.log("Gemini SDK initialized successfully with server-side keys.");
   } catch (err) {
-    console.error("Failed to boot Gemini client: ", err);
+    console.error("Failed to boot Gemini client:", err);
   }
 } else {
-  console.warn("GEMINI_API_KEY is not defined or is placeholder. Server will run on standard offline heuristics mode.");
+  console.warn("GEMINI_API_KEY is not defined or is placeholder.");
 }
 
-// Helper to extract hostname
+const VALID_CATEGORIES = new Set(["WORK", "STUDY", "TECH", "ENTERTAINMENT", "OTHER"]);
+
+function normalizeCategory(raw: unknown): "WORK" | "STUDY" | "TECH" | "ENTERTAINMENT" | "OTHER" {
+  const upper = String(raw || "").trim().toUpperCase();
+  if (VALID_CATEGORIES.has(upper)) {
+    return upper as "WORK" | "STUDY" | "TECH" | "ENTERTAINMENT" | "OTHER";
+  }
+  if (upper === "PERSONAL" || upper === "NEWSLETTER" || upper === "COMMERCE" || upper === "SUPPORT") {
+    return "WORK";
+  }
+  return "OTHER";
+}
+
 function getHostname(urlStr: string): string {
   try {
     const u = new URL(urlStr);
-    return u.hostname.replace("www.", "");
+    return u.hostname.replace(/^www\./, "");
   } catch {
     return "example.com";
   }
 }
+
+function isPrivateOrReservedIpv4(ip: string): boolean {
+  const parts = ip.split(".").map((x) => Number(x));
+  if (parts.length !== 4 || parts.some((n) => Number.isNaN(n) || n < 0 || n > 255)) {
+    return true;
+  }
+  const [a, b] = parts;
+  if (a === 0) return true; // 0.0.0.0/8
+  if (a === 10) return true; // 10.0.0.0/8
+  if (a === 127) return true; // 127.0.0.0/8 loopback
+  if (a === 169 && b === 254) return true; // 169.254.0.0/16 link-local / cloud metadata
+  if (a === 172 && b >= 16 && b <= 31) return true; // 172.16.0.0/12
+  if (a === 192 && b === 168) return true; // 192.168.0.0/16
+  if (a === 100 && b >= 64 && b <= 127) return true; // 100.64.0.0/10 CGNAT
+  if (a >= 224) return true; // multicast & reserved
+  return false;
+}
+
+function isPrivateOrReservedIp(ip: string): boolean {
+  const normalized = ip.trim().toLowerCase();
+  if (net.isIPv4(normalized)) {
+    return isPrivateOrReservedIpv4(normalized);
+  }
+  if (net.isIPv6(normalized)) {
+    if (normalized === "::1" || normalized === "::") return true;
+    if (normalized.startsWith("::ffff:")) {
+      const mapped = normalized.slice("::ffff:".length);
+      if (net.isIPv4(mapped)) return isPrivateOrReservedIpv4(mapped);
+    }
+    if (normalized.startsWith("fe80:") || normalized.startsWith("fc") || normalized.startsWith("fd")) {
+      return true;
+    }
+    return false;
+  }
+  return true;
+}
+
+async function assertSafeExternalUrl(rawUrl: string): Promise<URL> {
+  const parsed = new URL(rawUrl);
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw new Error("Unsupported protocol");
+  }
+  const host = parsed.hostname.toLowerCase();
+  if (
+    host === "localhost" ||
+    host.endsWith(".localhost") ||
+    host.endsWith(".local") ||
+    host.endsWith(".internal")
+  ) {
+    throw new Error("Blocked internal hostname");
+  }
+  if (net.isIP(host)) {
+    if (isPrivateOrReservedIp(host)) {
+      throw new Error("Blocked private IP address");
+    }
+    return parsed;
+  }
+  const records = await dns.lookup(host, { all: true });
+  if (!records || records.length === 0) {
+    throw new Error("DNS resolution returned no records");
+  }
+  for (const rec of records) {
+    if (isPrivateOrReservedIp(rec.address)) {
+      throw new Error("Blocked DNS resolution to private IP");
+    }
+  }
+  return parsed;
+}
+
+const DISPOSABLE_DOMAINS = new Set([
+  "mailinator.com",
+  "yopmail.com",
+  "tempmail.com",
+  "temp-mail.org",
+  "guerrillamail.com",
+  "guerrillamailblock.com",
+  "guerrillamail.net",
+  "guerrillamail.org",
+  "guerrillamail.de",
+  "sharklasers.com",
+  "grr.la",
+  "pokemail.net",
+  "spam4.me",
+  "trashmail.com",
+  "10minutemail.com",
+  "10minutemail.net",
+  "dispostable.com",
+  "mail.tm",
+  "euploading.com",
+  "vjuum.com",
+  "vbyto.com",
+  "vebto.com",
+  "vebto.org",
+  "1secmail.com",
+  "1secmail.org",
+  "1secmail.net"
+]);
+
+// ==========================================
+// API ROUTE 0: HEALTH CHECK
+// ==========================================
+app.get("/api/health", (_req: Request, res: Response): void => {
+  res.json({
+    ok: true,
+    geminiConfigured: Boolean(ai),
+    timestamp: new Date().toISOString()
+  });
+});
 
 // ==========================================
 // API ROUTE 1: ANALYZE WEBSITE URL (AI AUTO-FILL)
@@ -50,35 +172,21 @@ app.post("/api/gemini/analyze-url", async (req: Request, res: Response): Promise
     res.status(400).json({ error: "URL parameter is missing" });
     return;
   }
-
-  const host = getHostname(url);
-
-  // If AI client is unconfigured, return beautiful structural fallback presets
   if (!ai) {
-    const isEnglish = language !== "ar";
-    const nameSeed = host.split(".")[0];
-    const capitalizedName = nameSeed.charAt(0).toUpperCase() + nameSeed.slice(1);
-    
-    res.json({
-      title: `${capitalizedName} - Official Web portal`,
-      description: isEnglish
-        ? `A comprehensive web index for ${host}, containing learning parameters, docs, and news feeds.`
-        : `بوابة ويب ومستودع تقني شامل لموقع ${host}، يحتوي على شروحات، موارد تفاعلية، وأحدث التطورات البرمجية.`,
-      category: host.includes("learning") || host.includes("edu") || host.includes("university") ? "STUDY" : "TECH",
-      tags: [nameSeed, "web", isEnglish ? "resource" : "مصادر"],
-      faviconUrl: `https://www.google.com/s2/favicons?domain=${host}&sz=128`
-    });
+    res.status(503).json({ error: "GEMINI_API_KEY is not configured on server." });
     return;
   }
 
+  const host = getHostname(url);
+
   try {
     const prompt = `Analyze this URL address: "${url}".
-    Suggest appropriate metadata for a bookmarks manager in perfect JSON format with these exact keys:
-    "title": (string, concise page title in ${language === "ar" ? "Arabic" : "English"}),
-    "description": (string, brief meta description summarizing why to visit in ${language === "ar" ? "Arabic" : "English"}),
-    "category": (string, strictly must be one of: "WORK", "STUDY", "TECH", "ENTERTAINMENT", "OTHER"),
-    "tags": (array of strings, 3-4 lowercase keyword tags matching this site).
-    Return ONLY raw JSON block. No markdown wrapper.`;
+Suggest appropriate metadata for a bookmarks manager in perfect JSON format with these exact keys:
+"title": (string, concise page title in ${language === "ar" ? "Arabic" : "English"}),
+"description": (string, brief meta description summarizing why to visit in ${language === "ar" ? "Arabic" : "English"}),
+"category": (string, strictly must be one of: "WORK", "STUDY", "TECH", "ENTERTAINMENT", "OTHER"),
+"tags": (array of strings, 3-4 lowercase keyword tags matching this site).
+Return ONLY raw JSON block. No markdown wrapper.`;
 
     const response = await ai.models.generateContent({
       model: "gemini-2.5-flash",
@@ -90,45 +198,82 @@ app.post("/api/gemini/analyze-url", async (req: Request, res: Response): Promise
 
     const textResult = response.text || "{}";
     const parsed = JSON.parse(textResult.trim());
-    
+
     res.json({
       title: parsed.title || `${host} Bookmark`,
       description: parsed.description || "Synthesized bookmark link summary.",
-      category: parsed.category || "OTHER",
-      tags: parsed.tags || ["web"],
+      category: normalizeCategory(parsed.category),
+      tags: Array.isArray(parsed.tags) ? parsed.tags : ["web"],
       faviconUrl: `https://www.google.com/s2/favicons?domain=${host}&sz=128`
     });
   } catch (err: any) {
     console.error("Analyze URL error:", err);
-    res.status(500).json({ error: "Analyze failed, falling back" });
+    res.status(500).json({ error: err?.message || "Analyze failed" });
   }
 });
 
 // ==========================================
-// API ROUTE 2: DEEP CONTACT LIST VALIDATION
+// API ROUTE 2: REAL EMAIL SYNTAX + DNS MX VERIFICATION
 // ==========================================
 app.post("/api/gemini/verify-email", async (req: Request, res: Response): Promise<void> => {
   const { email } = req.body;
-  if (!email || !email.includes("@")) {
-    res.status(400).json({ error: "Invalid email" });
+  const trimmed = typeof email === "string" ? email.trim() : "";
+  const emailRegex = /^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+$/;
+
+  if (!trimmed || !emailRegex.test(trimmed)) {
+    res.status(400).json({
+      valid: false,
+      hasMx: false,
+      mxRecords: [],
+      isDisposable: false,
+      company: "",
+      domain: "",
+      nameHeuristic: "",
+      error: "Invalid email syntax"
+    });
     return;
   }
 
-  const parts = email.split("@");
-  const localPart = parts[0];
-  const domainPart = parts[1].toLowerCase();
+  const [localPart, rawDomain] = trimmed.split("@");
+  const domainPart = rawDomain.toLowerCase();
 
-  const tempDomains = [
-    "mailinator.com", "yopmail.com", "tempmail.com", "guerrillamail.com", 
-    "trashmail.com", "10minutemail.com", "dispostable.com", "sharklasers.com"
-  ];
+  const isDisposable =
+    DISPOSABLE_DOMAINS.has(domainPart) ||
+    domainPart.includes("tempmail") ||
+    domainPart.includes("dispos") ||
+    domainPart.includes("guerrillamail") ||
+    domainPart.includes("10minutemail");
 
-  const isDisposable = tempDomains.includes(domainPart) || domainPart.includes("temp") || domainPart.includes("dispos");
-  const nameHeuristic = localPart.split(/[._-]/).map((x: string) => x.charAt(0).toUpperCase() + x.slice(1)).join(" ");
+  let mxRecords: { exchange: string; priority: number }[] = [];
+  let hasMx = false;
+
+  try {
+    const resolved = await Promise.race([
+      dns.resolveMx(domainPart),
+      new Promise<never>((_, reject) => setTimeout(() => reject(new Error("MX lookup timeout")), 3500))
+    ]);
+    if (Array.isArray(resolved) && resolved.length > 0) {
+      hasMx = true;
+      mxRecords = resolved
+        .slice()
+        .sort((a, b) => a.priority - b.priority)
+        .slice(0, 5);
+    }
+  } catch {
+    hasMx = false;
+  }
+
+  const nameHeuristic = localPart
+    .split(/[._-]+/)
+    .filter(Boolean)
+    .map((x: string) => x.charAt(0).toUpperCase() + x.slice(1))
+    .join(" ");
   const companyHeuristic = domainPart.split(".")[0].toUpperCase();
 
   res.json({
-    valid: !isDisposable && email.length > 5 && email.includes("."),
+    valid: hasMx && !isDisposable,
+    hasMx,
+    mxRecords,
     isDisposable,
     company: companyHeuristic,
     domain: domainPart,
@@ -140,46 +285,29 @@ app.post("/api/gemini/verify-email", async (req: Request, res: Response): Promis
 // API ROUTE 3: NATURAL LANGUAGE SEARCH
 // ==========================================
 app.post("/api/gemini/natural-search", async (req: Request, res: Response): Promise<void> => {
-  const { query, bookmarks, emails, language } = req.body;
+  const { query, bookmarks = [], emails = [] } = req.body;
   if (!query) {
     res.status(400).json({ error: "Query parameter is missing" });
     return;
   }
-
   if (!ai) {
-    // Structural client-side lexical backup coordinates if key is missing
-    const terms = query.toLowerCase().split(/\s+/);
-    const matchedBookmarkIds = bookmarks
-      .filter((b: any) => {
-        const text = `${b.title} ${b.description} ${b.url} ${b.category} ${b.tags.join(" ")}`.toLowerCase();
-        return terms.every((t: string) => text.includes(t));
-      })
-      .map((b: any) => b.id);
-
-    const matchedEmailIds = emails
-      .filter((em: any) => {
-        const text = `${em.email} ${em.name || ""} ${em.company || ""} ${em.tags.join(" ")}`.toLowerCase();
-        return terms.every((t: string) => text.includes(t));
-      })
-      .map((em: any) => em.id);
-
-    res.json({ bookmarkIds: matchedBookmarkIds, emailIds: matchedEmailIds });
+    res.status(503).json({ error: "GEMINI_API_KEY is not configured on server." });
     return;
   }
 
   try {
     const prompt = `You are a semantic query matching helper.
-    The user is searching for: "${query}".
-    We have saved databases of:
-    - BOOKMARKS: ${JSON.stringify(bookmarks.map((b: any) => ({ id: b.id, title: b.title, desc: b.description, url: b.url, cat: b.category, tags: b.tags, favorite: b.favorite })))}
-    - EMAILS: ${JSON.stringify(emails.map((e: any) => ({ id: e.id, name: e.name, email: e.email, comp: e.company, tags: e.tags, favorite: e.favorite })))}
+The user is searching for: "${query}".
+We have saved databases of:
+- BOOKMARKS: ${JSON.stringify(bookmarks.map((b: any) => ({ id: b.id, title: b.title, desc: b.description, url: b.url, cat: b.category, tags: b.tags, favorite: b.favorite })))}
+- EMAILS: ${JSON.stringify(emails.map((e: any) => ({ id: e.id, name: e.name, email: e.email, comp: e.company, tags: e.tags, favorite: e.favorite })))}
 
-    Search semantically across their titles, URLs, notes, priorities, favorite flags, companies, and category pills.
-    Provide your suggested listings in a strictly validated JSON structure with these exact keys:
-    "bookmarkIds": (array of strings representing matching Bookmark IDs that correspond to this search query),
-    "emailIds": (array of strings representing matching EmailContact IDs that correspond to this search query).
+Search semantically across their titles, URLs, notes, priorities, favorite flags, companies, and category tags.
+Provide your suggested listings in a strictly validated JSON structure with these exact keys:
+"bookmarkIds": (array of strings representing matching Bookmark IDs),
+"emailIds": (array of strings representing matching EmailContact IDs).
 
-    Return ONLY raw JSON, do not wrap in markdown quotes.`;
+Return ONLY raw JSON, do not wrap in markdown quotes.`;
 
     const response = await ai.models.generateContent({
       model: "gemini-2.5-flash",
@@ -192,12 +320,12 @@ app.post("/api/gemini/natural-search", async (req: Request, res: Response): Prom
     const raw = response.text || "{}";
     const parsed = JSON.parse(raw.trim());
     res.json({
-      bookmarkIds: parsed.bookmarkIds || [],
-      emailIds: parsed.emailIds || []
+      bookmarkIds: Array.isArray(parsed.bookmarkIds) ? parsed.bookmarkIds : [],
+      emailIds: Array.isArray(parsed.emailIds) ? parsed.emailIds : []
     });
-  } catch (err) {
+  } catch (err: any) {
     console.error("Semantic search failed:", err);
-    res.status(500).json({ error: "Natural search failed" });
+    res.status(500).json({ error: err?.message || "Natural search failed" });
   }
 });
 
@@ -205,189 +333,72 @@ app.post("/api/gemini/natural-search", async (req: Request, res: Response): Prom
 // API ROUTE 4: CONVERSATIONAL ASSISTANT (CHAT)
 // ==========================================
 app.post("/api/gemini/chat", async (req: Request, res: Response): Promise<void> => {
-  const { messages, bookmarks, emails, language, model = "gemini" } = req.body;
-  if (!messages || messages.length === 0) {
+  const { messages, bookmarks = [], emails = [], language, model = "gemini" } = req.body;
+  if (!messages || !Array.isArray(messages) || messages.length === 0) {
     res.status(400).json({ error: "Missing transcript history" });
     return;
   }
-
-  // Model label selection
-  let modelLabel = "Google Gemini 3.5";
-  if (model === "groq") modelLabel = "Groq Engine (Llama 3)";
-  else if (model === "openai") modelLabel = "OpenAI ChatGPT-4o";
-  else if (model === "chatgpt") modelLabel = "ChatGPT Classic (OpenAI)";
-
-  const lastUserMessageObj = messages[messages.length - 1];
-  const lastUserMsg = (lastUserMessageObj?.content || "").trim();
-  const lowerMsg = lastUserMsg.toLowerCase();
-
-  // Offline or unconfigured fallback parsing
   if (!ai) {
-    let reply = "";
-    let action = "none";
-    let payload: any = null;
-
-    if (language === "ar") {
-      reply = `أهلاً بك! أنا المساعد الذكي لمشغل (${modelLabel}) وأعمل حالياً محلياً (Offline Mode).\nمعلومات الفهرس المحلي المتاح:\n- علامات التبويب: **${bookmarks.length} موقع**.\n- جهات الاتصال: **${emails.length} عنوان**.\n\n`;
-
-      // Simple regex parser for bookmark additions
-      if (lowerMsg.includes("أضف موقع") || lowerMsg.includes("حفظ موقع") || lowerMsg.includes("أضف رابط") || lowerMsg.includes("حفظ رابط")) {
-        const urlMatch = lastUserMsg.match(/(https?:\/\/[^\s]+|www\.[^\s]+|[a-zA-Z0-9-]+\.[a-z]{2,})/i);
-        if (urlMatch) {
-          let matchedUrl = urlMatch[1];
-          if (!matchedUrl.startsWith("http")) matchedUrl = "https://" + matchedUrl;
-          const host = getHostname(matchedUrl);
-          const title = host.split(".")[0];
-          action = "save-bookmark";
-          payload = {
-            url: matchedUrl,
-            title: title.charAt(0).toUpperCase() + title.slice(1),
-            description: "تمت إضافته بالذكاء الاصطناعي (أوفلاين)",
-            category: "TECH",
-            tags: ["ai-added", "offline"]
-          };
-          reply += `✨ أمر مفهوم! قمت بصياغة وحفظ موقع الويب: **${matchedUrl}** في قاعدة بياناتك الخاصة بنجاح.`;
-        } else {
-          reply += `⚠️ يرجى تزويدي برابط الموقع (مثل https://google.com) لأتمكن من حفظه لك.`;
-        }
-      } 
-      // Simple regex parser for email additions
-      else if (lowerMsg.includes("أضف إيميل") || lowerMsg.includes("أضف بريد") || lowerMsg.includes("حفظ بريد")) {
-        const emailMatch = lastUserMsg.match(/([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})/);
-        if (emailMatch) {
-          const matchedEmail = emailMatch[1];
-          const parts = matchedEmail.split("@");
-          const name = parts[0].charAt(0).toUpperCase() + parts[0].slice(1);
-          action = "save-email";
-          payload = {
-            email: matchedEmail,
-            name: name,
-            domain: parts[1],
-            category: "WORK",
-            tags: ["ai-added", "offline"]
-          };
-          reply += `📬 أمر مفهوم! قمت بحفظ جهة الاتصال: **${matchedEmail}** (${name}) في بريدك الإلكتروني بنجاح.`;
-        } else {
-          reply += `⚠️ يرجى تزويدي بالبريد الإلكتروني بشكل صحيح (مثل mail@example.com) لأقوم بحفظه لك.`;
-        }
-      } 
-      else if (lowerMsg.includes("مكرر") || lowerMsg.includes("شيل") || lowerMsg.includes("دمج")) {
-        reply += `💡 لقد لاحظت رغبتك في الدمج وإزالة المكررات. سأقود تشغيل أداة **دمج جهات الاتصال والمواقع المكررة** فوراً لتصفية مساحتك بنجاح!`;
-        action = "merge-duplicates";
-      } else {
-        reply += `يمكنك أن تطلب مني بشكل مباشر:\n- "أضف موقع https://google.com"\n- "أضف إيميل ali@domain.com"\n- "دمج المكررات في الحساب"`;
-      }
-    } else {
-      reply = `Hello! I'm your digital companion powered by (${modelLabel}), currently operating under browser rules (Offline Mode).\nIndexed details:\n- Websites: **${bookmarks.length} saved**.\n- Email Contacts: **${emails.length} directory listings**.\n\n`;
-
-      if (lowerMsg.includes("add bookmark") || lowerMsg.includes("save link") || lowerMsg.includes("add link") || lowerMsg.includes("save bookmark")) {
-        const urlMatch = lastUserMsg.match(/(https?:\/\/[^\s]+|www\.[^\s]+|[a-zA-Z0-9-]+\.[a-z]{2,})/i);
-        if (urlMatch) {
-          let matchedUrl = urlMatch[1];
-          if (!matchedUrl.startsWith("http")) matchedUrl = "https://" + matchedUrl;
-          const host = getHostname(matchedUrl);
-          const title = host.split(".")[0];
-          action = "save-bookmark";
-          payload = {
-            url: matchedUrl,
-            title: title.charAt(0).toUpperCase() + title.slice(1),
-            description: "Saved via direct AI instruction (Offline fallback)",
-            category: "TECH",
-            tags: ["ai-added", "offline"]
-          };
-          reply += `✨ Got it! I have saved the website **${matchedUrl}** into your bookmarks portfolio securely.`;
-        } else {
-          reply += `⚠️ Please provide a valid website link (e.g. http://example.com) so I can save it for you.`;
-        }
-      } 
-      else if (lowerMsg.includes("add email") || lowerMsg.includes("add contact") || lowerMsg.includes("save email")) {
-        const emailMatch = lastUserMsg.match(/([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})/);
-        if (emailMatch) {
-          const matchedEmail = emailMatch[1];
-          const parts = matchedEmail.split("@");
-          const name = parts[0].charAt(0).toUpperCase() + parts[0].slice(1);
-          action = "save-email";
-          payload = {
-            email: matchedEmail,
-            name: name,
-            domain: parts[1],
-            category: "WORK",
-            tags: ["ai-added"]
-          };
-          reply += `📬 Done! I have indexed the contact: **${matchedEmail}** successfully.`;
-        } else {
-          reply += `⚠️ Please supply a valid email address so I can index it for you.`;
-        }
-      }
-      else if (lowerMsg.includes("merge") || lowerMsg.includes("duplicate") || lowerMsg.includes("clean")) {
-        reply += `💡 System detected clean trigger! I will execute the **Smart Duplicate Merge Tool** to bundle your profiles cleanly!`;
-        action = "merge-duplicates";
-      } else {
-        reply += `Try instructing me with commands like:\n- "Add bookmark https://github.com"\n- "Add email contact test@xyz.com"\n- "Merge duplicate links"`;
-      }
-    }
-
-    res.json({ text: reply, action, payload });
+    res.status(503).json({ error: "GEMINI_API_KEY is not configured on server." });
     return;
   }
 
+  const conciseMode = model === "gemini-concise";
+  const modelLabel = conciseMode ? "Gemini 2.5 Flash (Concise)" : "Gemini 2.5 Flash";
+
   try {
-    const bSummary = bookmarks.map((b: any) => `- ${b.title || "Untitled"}: URL: ${b.url}, Cat: ${b.category}, Tags: ${b.tags.join(",")}, Far: ${b.favorite}, ID: ${b.id}`).join("\n");
-    const eSummary = emails.map((e: any) => `- ${e.name || "NoName"}: Mail: ${e.email}, Comp: ${e.company || "None"}, Priority: ${e.priority}, ID: ${e.id}`).join("\n");
+    const bSummary = bookmarks
+      .map((b: any) => `- ${b.title || "Untitled"}: URL: ${b.url}, Cat: ${b.category}, Tags: ${(b.tags || []).join(",")}, Fav: ${b.favorite}, ID: ${b.id}`)
+      .join("\n");
+    const eSummary = emails
+      .map((e: any) => `- ${e.name || "NoName"}: Mail: ${e.email}, Comp: ${e.company || "None"}, Priority: ${e.priority}, ID: ${e.id}`)
+      .join("\n");
 
     const promptHistory = messages.map((m: any) => ({
       role: m.role === "user" ? "user" : "model",
       parts: [{ text: m.content }]
     }));
 
-    const systemInstruction = `You are a helpful full-stack bookmarks & email portfolio supervisor and AI assistant powered by the ${modelLabel} artificial intelligence engine.
-    The primary language is ${language === "ar" ? "Arabic (العربية)" : "English"}. Respond in this language elegantly.
-    
-    You have direct, actionable access to modify the databases of the currently logged-in user. Every user operates completely isolated in their own database space.
-    If the user requests to save, add, or register a bookmark/website or an email address/contact, or requests to merge duplicates, you MUST set the "action" field and populate the "payload" according to these specifications:
-    
-    You MUST output STRICT valid JSON matching this schema:
-    {
-      "text": "A friendly personalized confirmation or response message to the user in their preferred language (${language === "ar" ? "Arabic" : "English"}) explaining what you did",
-      "action": "save-bookmark" | "save-email" | "merge-duplicates" | "none",
-      "payload": <object or null>
-    }
-    
-    SPECIFICATIONS FOR ACTIONS:
-    1. For "save-bookmark" (e.g. "أضف موقع فيسبوك" or "احفظ موقع كذا"):
-       Set payload to:
-       {
-         "url": "full absolute url including http/https. Force HTTPS by default if no protocol given",
-         "title": "A short elegant title for the site",
-         "description": "A synthesized 1-sentence summary of the site",
-         "category": "WORK" | "STUDY" | "TECH" | "ENTERTAINMENT" | "OTHER",
-         "tags": ["extracted-keyword1", "keyword2"]
-       }
-       
-    2. For "save-email" (e.g. "أضف بريد علي" or "save dynamic email contact"):
-       Set payload to:
-       {
-         "email": "validated email",
-         "name": "Person's name if mentioned, or a guessed friendly name based on the email",
-         "domain": "validated email domain",
-         "company": "inferred company or employer name if possible (otherwise empty string)",
-         "category": "WORK" | "PERSONAL" | "NEWSLETTER" | "COMMERCE" | "SUPPORT" | "OTHER",
-         "tags": ["tag1", "tag2"]
-       }
-       
-    3. For "merge-duplicates": Use when people complain about duplicates, clutter, or say "نظف" or "دمج المكرر". Set "payload" to null.
-    
-    If no database action is requested (e.g., standard Q&A, asking how are you), set "action" to "none" and "payload" to null.
-    
-    Here is the live dataset details for context:
-    BOOKMARKS SAVED PRESETS:\n${bSummary || "No active bookmarks recorded yet."}
-    saved CONTACT DIRECTORIES:\n${eSummary || "No contacts saved yet."}
-    
-    Always return strictly valid JSON. Do not wrap in markdown quotes.`;
+    const systemInstruction = `You are a helpful full-stack bookmarks & email portfolio supervisor powered by ${modelLabel}.
+The primary language is ${language === "ar" ? "Arabic (العربية)" : "English"}. Respond in this language clearly.${conciseMode ? " Keep responses extra brief (1-2 sentences)." : ""}
 
-    // Package the model chat with the system instructions as guidance
+You MUST output STRICT valid JSON matching this schema:
+{
+  "text": "Confirmation or response message to the user in ${language === "ar" ? "Arabic" : "English"}",
+  "action": "save-bookmark" | "save-email" | "merge-duplicates" | "none",
+  "payload": <object or null>
+}
+
+SPECIFICATIONS FOR ACTIONS:
+1. For "save-bookmark":
+   {
+     "url": "full absolute url including https:// if omitted",
+     "title": "Short title for the site",
+     "description": "1-sentence summary of the site",
+     "category": "WORK" | "STUDY" | "TECH" | "ENTERTAINMENT" | "OTHER",
+     "tags": ["keyword1", "keyword2"]
+   }
+
+2. For "save-email":
+   {
+     "email": "validated email",
+     "name": "Person name or friendly alias",
+     "domain": "email domain",
+     "company": "inferred company or empty string",
+     "category": "WORK" | "STUDY" | "TECH" | "ENTERTAINMENT" | "OTHER",
+     "tags": ["tag1", "tag2"]
+   }
+
+3. For "merge-duplicates": set "payload" to null.
+4. For standard Q&A: set "action" to "none" and "payload" to null.
+
+BOOKMARKS DATASET:\n${bSummary || "No active bookmarks recorded yet."}
+CONTACTS DATASET:\n${eSummary || "No contacts saved yet."}
+
+Always return strictly valid JSON.`;
+
     const response = await ai.models.generateContent({
-      model: "gemini-3.5-flash",
+      model: "gemini-2.5-flash",
       contents: [
         { role: "user", parts: [{ text: systemInstruction }] },
         ...promptHistory
@@ -402,7 +413,6 @@ app.post("/api/gemini/chat", async (req: Request, res: Response): Promise<void> 
     try {
       parsed = JSON.parse(replyText);
     } catch {
-      // Manual rescue if JSON parses poorly
       parsed = {
         text: replyText,
         action: "none",
@@ -410,14 +420,18 @@ app.post("/api/gemini/chat", async (req: Request, res: Response): Promise<void> 
       };
     }
 
+    if (parsed.payload && (parsed.action === "save-bookmark" || parsed.action === "save-email")) {
+      parsed.payload.category = normalizeCategory(parsed.payload.category);
+    }
+
     res.json({
-      text: parsed.text || "عملية ناجحة.",
+      text: parsed.text || (language === "ar" ? "تمت العملية بنجاح." : "Completed."),
       action: parsed.action || "none",
       payload: parsed.payload || null
     });
-  } catch (err) {
+  } catch (err: any) {
     console.error("Chat routing error:", err);
-    res.status(500).json({ error: "Assistant transaction failed" });
+    res.status(500).json({ error: err?.message || "Assistant transaction failed" });
   }
 });
 
@@ -430,88 +444,31 @@ app.post("/api/gemini/fix-broken-url", async (req: Request, res: Response): Prom
     res.status(400).json({ error: "URL parameter is missing" });
     return;
   }
-
-  const isAr = language === "ar";
-  const host = getHostname(url);
-
-  // If AI client is unconfigured, return elegant local heuristic predictions
   if (!ai) {
-    let suggestedUrl = url;
-    let diagnosis = isAr 
-      ? "نوع المشكلة: يبدو أن رابط الموقع به خطأ إملائي أو مشكلة في بروتوكول الاتصال (HTTP/HTTPS) أو تعطل في الخادم." 
-      : "Type of issue: The link seems to have an address typo, a protocol mismatch (HTTP/HTTPS), or a temporary server outage.";
-
-    const typoMatches = [
-      { pattern: "gogle", replace: "google.com", labelEn: "Correct Google Domain", labelAr: "تصحيح نطاق جوجل" },
-      { pattern: "github.cm", replace: "github.com", labelEn: "Correct GitHub .com Domain", labelAr: "تصحيح نطاق Github دوت كوم" },
-      { pattern: "gitub", replace: "github.com", labelEn: "Correct GitHub Spelling", labelAr: "تصحيح إملاء Github" },
-      { pattern: "facebok", replace: "facebook.com", labelEn: "Correct Facebook Spelling", labelAr: "تصحيح إملاء فيسبوك" },
-      { pattern: "youtube.cm", replace: "youtube.com", labelEn: "Correct YouTube Domain", labelAr: "تصحيح نطاق يوتيوب" },
-    ];
-
-    const suggestions: { url: string; label: string }[] = [];
-
-    // Protocol upgrade test
-    if (url.startsWith("http://")) {
-      suggestions.push({
-        url: url.replace("http://", "https://"),
-        label: isAr ? "تجربة بروتوكول اتصال آمن (HTTPS)" : "Try Secure Connection Protocol (HTTPS)"
-      });
-    }
-
-    // Checking typos in domain mapping
-    for (const tM of typoMatches) {
-      if (url.toLowerCase().includes(tM.pattern)) {
-        suggestedUrl = url.replace(new RegExp(tM.pattern, "i"), tM.replace);
-        suggestions.push({
-          url: suggestedUrl,
-          label: isAr ? tM.labelAr : tM.labelEn
-        });
-      }
-    }
-
-    // Direct domain suffix typo
-    if (url.toLowerCase().endsWith(".cm") || url.toLowerCase().includes(".cm/")) {
-      suggestions.push({
-        url: url.replace(/\.cm/i, ".com"),
-        label: isAr ? "تصحيح خطأ الامتداد إلى .com" : "Correct domain extension to .com"
-      });
-    }
-
-    // Fallback general web search search engine alternative
-    suggestions.push({
-      url: `https://www.google.com/search?q=${encodeURIComponent(title || host)}`,
-      label: isAr ? `البحث عن "${title || host}" على جوجل` : `Search Google for "${title || host}"`
-    });
-
-    res.json({
-      diagnosis,
-      suggestions: suggestions.slice(0, 3)
-    });
+    res.status(503).json({ error: "GEMINI_API_KEY is not configured on server." });
     return;
   }
 
+  const isAr = language === "ar";
+
   try {
     const prompt = `You are an expert web routing and URL diagnostics assistant.
-    We have a broken/dead bookmark URL in our database:
-    - URL: "${url}"
-    - TITLE: "${title || ""}"
-    
-    Determine why it might be unreachable (such as common spelling mistakes/typos in popular domains like gogle, facebok, gitub, github.cm, etc., outdated HTTP protocol versus HTTPS, or an inactive web resource).
-    Provide:
-    1. A concise, professional diagnosis (1-2 sentences) of the issue in ${isAr ? "Arabic" : "English"}.
-    2. A list of 2-3 suggested corrected working URLs OR alternative domains, each with a short user-friendly label (in ${isAr ? "Arabic" : "English"}). The first suggestion should be the most straightforward direct correction if it is a spelling typo.
-    
-    Return your response strictly in the following JSON template:
-    {
-      "diagnosis": "...",
-      "suggestions": [
-        { "url": "...", "label": "..." },
-        { "url": "...", "label": "..." }
-      ]
-    }
-    
-    Return ONLY raw JSON, do not wrap in markdown quotes.`;
+We have a broken/dead bookmark URL:
+- URL: "${url}"
+- TITLE: "${title || ""}"
+
+Determine why it might be unreachable (typos, outdated HTTP vs HTTPS, moved domain).
+Provide:
+1. A concise diagnosis (1-2 sentences) in ${isAr ? "Arabic" : "English"}.
+2. A list of 2-3 suggested corrected working URLs with short labels in ${isAr ? "Arabic" : "English"}.
+
+Return JSON strictly:
+{
+  "diagnosis": "...",
+  "suggestions": [
+    { "url": "...", "label": "..." }
+  ]
+}`;
 
     const response = await ai.models.generateContent({
       model: "gemini-2.5-flash",
@@ -525,31 +482,17 @@ app.post("/api/gemini/fix-broken-url", async (req: Request, res: Response): Prom
     const parsed = JSON.parse(raw.trim());
 
     res.json({
-      diagnosis: parsed.diagnosis || (isAr ? "تعذر تحديد تشخيص دقيق بالذكاء الاصطناعي." : "Could not determine precise AI diagnostics."),
-      suggestions: parsed.suggestions || []
+      diagnosis: parsed.diagnosis || (isAr ? "تعذر تحديد تشخيص دقيق." : "Could not determine diagnosis."),
+      suggestions: Array.isArray(parsed.suggestions) ? parsed.suggestions : []
     });
-  } catch (err) {
+  } catch (err: any) {
     console.error("AI Broken Link fixer failed:", err);
-    res.json({
-      diagnosis: isAr 
-        ? "تعذر على الذكاء الاصطناعي الاتصال بخدمات التشخيص المباشرة حالياً، ولكن نقترح مراجعة بروتوكول HTTPS أو مراجعة صحة كتابة النطاق."
-        : "The AI was temporarily unable to conduct a deep trace, but we recommend checking spelling or trying secure HTTPS fallback.",
-      suggestions: [
-        {
-          url: url.startsWith("http://") ? url.replace("http://", "https://") : url,
-          label: isAr ? "جرب بروتوكول HTTPS" : "Try HTTPS connection standard"
-        },
-        {
-          url: `https://www.google.com/search?q=${encodeURIComponent(title || host)}`,
-          label: isAr ? `البحث عن "${title || host}" على جوجل` : `Search Google for "${title || host}"`
-        }
-      ]
-    });
+    res.status(500).json({ error: err?.message || "URL fixer failed" });
   }
 });
 
 // ==========================================
-// API ROUTE 6: ARABIC TO ENGLISH TRANSLATOR (TOKEN-OPTIMIZED)
+// API ROUTE 6: ARABIC TO ENGLISH TRANSLATOR
 // ==========================================
 app.post("/api/gemini/translate", async (req: Request, res: Response): Promise<void> => {
   const { text } = req.body;
@@ -557,169 +500,456 @@ app.post("/api/gemini/translate", async (req: Request, res: Response): Promise<v
     res.json({ translatedText: "" });
     return;
   }
-
   if (!ai) {
-    // Elegant local fallback if AI is unconfigured
-    res.json({ 
-      translatedText: `${text}\n\n[Translation Offline Fallback: Please configure server keys]`
-    });
+    res.status(503).json({ error: "GEMINI_API_KEY is not configured on server." });
     return;
   }
 
   try {
-    const prompt = `Translate the following text from Arabic to professional, prompt-engineering grade English. Ensure any variable placeholders like [name], [arg], etc. are preserved. Output ONLY the translated English text. Do not wrap in quotes or add preamble:\n\n${text.trim()}`;
-    
+    const prompt = `Translate the following text from Arabic to professional, prompt-engineering grade English. Ensure variable placeholders like [name], [arg] are preserved. Output ONLY the translated English text:\n\n${text.trim()}`;
+
     const response = await ai.models.generateContent({
       model: "gemini-2.5-flash",
-      contents: prompt,
+      contents: prompt
     });
 
     res.json({ translatedText: (response.text || "").trim() });
-  } catch (err) {
+  } catch (err: any) {
     console.error("Translation router fail:", err);
-    res.status(500).json({ error: "Translation request failed" });
+    res.status(500).json({ error: err?.message || "Translation request failed" });
   }
 });
 
 // ==========================================
-// API ROUTE 7: TEMP MAIL PROXY (To bypass CORS/Blocked access to 1secmail)
+// API ROUTE 7: REAL URL REACHABILITY AUDIT (SSRF-GUARDED)
 // ==========================================
-const PROXY_HEADERS = {
-  "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-  "Accept": "application/json, text/plain, */*",
-  "Accept-Language": "en-US,en;q=0.9",
-  "Cache-Control": "no-cache"
-};
+app.post("/api/check-urls", async (req: Request, res: Response): Promise<void> => {
+  const urls: unknown = req.body?.urls;
+  if (!Array.isArray(urls)) {
+    res.status(400).json({ error: "urls array is required" });
+    return;
+  }
 
-async function fetchWithFallback(targetUrl: string): Promise<any> {
-  const proxies = [
-    // 1. CorsProxy.io (Fixed format: no url= parameter)
-    {
-      name: "CorsProxy.io",
-      url: `https://corsproxy.io/?${encodeURIComponent(targetUrl)}`,
-      type: "raw"
-    },
-    // 2. AllOrigins Raw
-    {
-      name: "AllOrigins_Raw",
-      url: `https://api.allorigins.win/raw?url=${encodeURIComponent(targetUrl)}`,
-      type: "raw"
-    },
-    // 3. AllOrigins Get JSON Wrapper (excellent fallback)
-    {
-      name: "AllOrigins_Get",
-      url: `https://api.allorigins.win/get?url=${encodeURIComponent(targetUrl)}`,
-      type: "json_wrapper"
-    },
-    // 4. CodeTabs Proxy (Highly stable for simple JSON endpoints)
-    {
-      name: "CodeTabs",
-      url: `https://api.codetabs.com/v1/proxy?quest=${encodeURIComponent(targetUrl)}`,
-      type: "raw"
-    },
-    // 5. ThingProxy (Very reliable for API requests)
-    {
-      name: "ThingProxy",
-      url: `https://thingproxy.freeboard.io/fetch/${targetUrl}`,
-      type: "raw"
-    }
-  ];
+  const uniqueUrls = Array.from(
+    new Set(urls.filter((u): u is string => typeof u === "string" && u.trim().length > 0))
+  ).slice(0, 50);
 
-  for (const proxy of proxies) {
-    try {
-      console.log(`Trying proxy ${proxy.name} for target: ${targetUrl}`);
-      // Set a short timeout (4 seconds) so we don't hang if one proxy is slow
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 4000);
+  const results: Record<
+    string,
+    { reachable: boolean; status: number | null; latencyMs: number; error?: string }
+  > = {};
 
-      const res = await fetch(proxy.url, { 
-        headers: PROXY_HEADERS,
-        signal: controller.signal
-      });
-      clearTimeout(timeoutId);
+  await Promise.all(
+    uniqueUrls.map(async (rawUrl) => {
+      const start = Date.now();
+      try {
+        const safeUrl = await assertSafeExternalUrl(rawUrl);
 
-      if (res.ok) {
-        if (proxy.type === "json_wrapper") {
-          const wrapper = await res.json();
-          if (wrapper && wrapper.contents) {
-            try {
-              const data = JSON.parse(wrapper.contents);
-              console.log(`Successfully fetched and parsed data via JSON wrapper using ${proxy.name}`);
-              return data;
-            } catch (pErr) {
-              if (typeof wrapper.contents === "object") {
-                return wrapper.contents;
-              }
-              console.warn(`AllOrigins wrapper contents failed to parse:`, pErr);
-            }
-          }
-        } else {
-          const text = await res.text();
+        const doProbe = async (method: "HEAD" | "GET") => {
+          const controller = new AbortController();
+          const timer = setTimeout(() => controller.abort(), 6000);
           try {
-            const data = JSON.parse(text);
-            console.log(`Successfully fetched and parsed raw data using proxy ${proxy.name}`);
-            return data;
-          } catch (jsonErr) {
-            console.warn(`Proxy ${proxy.name} returned non-JSON text content:`, text.substring(0, 100));
+            return await fetch(safeUrl.toString(), {
+              method,
+              redirect: "follow",
+              signal: controller.signal,
+              headers: {
+                "User-Agent": "Mozilla/5.0 (compatible; LinkAuditor/1.0)",
+                Accept: "text/html,application/xhtml+xml,*/*;q=0.8"
+              }
+            });
+          } finally {
+            clearTimeout(timer);
           }
-        }
-      } else {
-        console.warn(`Proxy ${proxy.name} returned status ${res.status}`);
-      }
-    } catch (err) {
-      console.warn(`Proxy ${proxy.name} query failed:`, err);
-    }
-  }
+        };
 
-  // Last resort: Direct fallback
-  console.log(`All proxies failed. Trying Direct fetch from Cloud Run container for target: ${targetUrl}`);
-  const directRes = await fetch(targetUrl, { headers: PROXY_HEADERS });
-  if (!directRes.ok) {
-    throw new Error(`Direct endpoint query failed with status: ${directRes.status}`);
-  }
-  return await directRes.json();
+        let response = await doProbe("HEAD");
+        if (response.status === 405 || response.status === 403 || response.status === 501) {
+          response = await doProbe("GET");
+        }
+
+        const latencyMs = Date.now() - start;
+        const reachable =
+          (response.status >= 200 && response.status < 400) ||
+          response.status === 401 ||
+          response.status === 403 ||
+          response.status === 429;
+
+        results[rawUrl] = {
+          reachable,
+          status: response.status,
+          latencyMs,
+          ...(reachable ? {} : { error: `HTTP ${response.status}` })
+        };
+      } catch (err: any) {
+        results[rawUrl] = {
+          reachable: false,
+          status: null,
+          latencyMs: Date.now() - start,
+          error: err?.message || "Connection failed"
+        };
+      }
+    })
+  );
+
+  res.json({ results });
+});
+
+// ==========================================
+// API ROUTE 8: REAL TELEMETRY PING
+// ==========================================
+interface TelemetryTarget {
+  id: string;
+  name: string;
+  url: string;
 }
 
-app.get("/api/temp-mail/domains", async (req: Request, res: Response): Promise<void> => {
+const TELEMETRY_TARGETS: TelemetryTarget[] = [
+  {
+    id: "google-ai",
+    name: "Google Gemini API",
+    url: "https://generativelanguage.googleapis.com/$discovery/rest?version=v1beta"
+  },
+  {
+    id: "firebase",
+    name: "Firebase Firestore API",
+    url: "https://firestore.googleapis.com"
+  },
+  {
+    id: "mail-tm",
+    name: "Mail.tm Real Temp Mail",
+    url: "https://api.mail.tm/domains"
+  },
+  {
+    id: "guerrilla-mail",
+    name: "GuerrillaMail Live API",
+    url: "https://api.guerrillamail.com/ajax.php?f=get_email_address&lang=en"
+  },
+  {
+    id: "canva-studio",
+    name: "Canva Web",
+    url: "https://www.canva.com"
+  },
+  {
+    id: "openai",
+    name: "OpenAI API Endpoint",
+    url: "https://api.openai.com/v1/models"
+  },
+  {
+    id: "groq",
+    name: "Groq Cloud",
+    url: "https://api.groq.com"
+  },
+  {
+    id: "huggingface",
+    name: "Hugging Face Hub",
+    url: "https://huggingface.co"
+  }
+];
+
+app.get("/api/telemetry/ping", async (_req: Request, res: Response): Promise<void> => {
+  const checkedAt = new Date().toISOString();
+  const targets = await Promise.all(
+    TELEMETRY_TARGETS.map(async (target) => {
+      const start = Date.now();
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 5000);
+      try {
+        const resp = await fetch(target.url, {
+          method: "GET",
+          signal: controller.signal,
+          headers: {
+            "User-Agent": "Mozilla/5.0 (compatible; WorkspaceTelemetry/1.0)",
+            Accept: "application/json,text/html,*/*;q=0.8"
+          }
+        });
+        const latencyMs = Date.now() - start;
+        return {
+          id: target.id,
+          name: target.name,
+          url: target.url,
+          reachable: resp.status < 500,
+          status: resp.status,
+          latencyMs
+        };
+      } catch (err: any) {
+        return {
+          id: target.id,
+          name: target.name,
+          url: target.url,
+          reachable: false,
+          status: null,
+          latencyMs: Date.now() - start,
+          error: err?.message || "Request failed"
+        };
+      } finally {
+        clearTimeout(timer);
+      }
+    })
+  );
+
+  res.json({
+    ok: true,
+    geminiConfigured: Boolean(ai),
+    checkedAt,
+    targets
+  });
+});
+
+// ==========================================
+// API ROUTE 9: REAL TEMP MAIL SERVER PROXIES (MAIL.TM + GUERRILLAMAIL)
+// ==========================================
+const MAILTM_BASE = "https://api.mail.tm";
+const GUERRILLA_BASE = "https://api.guerrillamail.com/ajax.php";
+
+async function proxyJsonFetch(url: string, init: RequestInit = {}): Promise<{ status: number; data: any }> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 10000);
   try {
-    const data = await fetchWithFallback("https://www.1secmail.com/api/v1/?action=getDomainList");
-    res.json(data);
+    const resp = await fetch(url, {
+      ...init,
+      signal: controller.signal,
+      headers: {
+        Accept: "application/json",
+        "User-Agent": "SmartWorkspaceTempMail/1.0",
+        ...(init.headers || {})
+      }
+    });
+    const text = await resp.text();
+    let data: any = {};
+    try {
+      data = text ? JSON.parse(text) : {};
+    } catch {
+      data = { raw: text };
+    }
+    return { status: resp.status, data };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+app.get("/api/temp-mail/mailtm/domains", async (_req: Request, res: Response): Promise<void> => {
+  try {
+    const { status, data } = await proxyJsonFetch(`${MAILTM_BASE}/domains?page=1`);
+    if (status >= 400) {
+      res.status(status).json({ error: data?.detail || data?.message || "Failed to fetch Mail.tm domains" });
+      return;
+    }
+    const items = Array.isArray(data) ? data : Array.isArray(data?.["hydra:member"]) ? data["hydra:member"] : [];
+    const domains = items
+      .filter((d: any) => d?.domain && d?.isActive !== false && !d?.isPrivate)
+      .map((d: any) => String(d.domain));
+    res.json({ domains });
   } catch (err: any) {
-    console.error("Domains proxy fetch error:", err);
-    // Return standard fallback domains if 1secmail fails
-    res.json(["1secmail.com", "1secmail.org", "1secmail.net", "wwjmp.com", "boximail.com"]);
+    res.status(502).json({ error: err?.message || "Mail.tm unreachable" });
   }
 });
 
-app.get("/api/temp-mail/messages", async (req: Request, res: Response): Promise<void> => {
-  const { login, domain } = req.query;
-  if (!login || !domain) {
-    res.status(400).json({ error: "Missing login or domain parameter" });
+app.post("/api/temp-mail/mailtm/register", async (req: Request, res: Response): Promise<void> => {
+  const { address, password } = req.body || {};
+  if (!address || !password) {
+    res.status(400).json({ error: "address and password are required" });
     return;
   }
   try {
-    const targetUrl = `https://www.1secmail.com/api/v1/?action=getMessagesList&login=${encodeURIComponent(login as string)}&domain=${encodeURIComponent(domain as string)}`;
-    const data = await fetchWithFallback(targetUrl);
-    res.json(data);
+    const createRes = await proxyJsonFetch(`${MAILTM_BASE}/accounts`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ address, password })
+    });
+    if (createRes.status >= 400) {
+      res.status(createRes.status).json({
+        error: createRes.data?.detail || createRes.data?.message || "Failed to register Mail.tm account",
+        details: createRes.data
+      });
+      return;
+    }
+
+    const tokenRes = await proxyJsonFetch(`${MAILTM_BASE}/token`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ address, password })
+    });
+    if (tokenRes.status >= 400 || !tokenRes.data?.token) {
+      res.status(tokenRes.status >= 400 ? tokenRes.status : 502).json({
+        error: tokenRes.data?.message || "Account created but token retrieval failed"
+      });
+      return;
+    }
+
+    res.status(201).json({
+      account: createRes.data,
+      token: tokenRes.data.token
+    });
   } catch (err: any) {
-    console.error("Messages proxy fetch error:", err);
-    res.status(500).json({ error: "Failed to fetch messages list from remote temp mail server" });
+    res.status(502).json({ error: err?.message || "Mail.tm registration failed" });
   }
 });
 
-app.get("/api/temp-mail/message", async (req: Request, res: Response): Promise<void> => {
-  const { login, domain, id } = req.query;
-  if (!login || !domain || !id) {
-    res.status(400).json({ error: "Missing login, domain, or id parameter" });
+app.post("/api/temp-mail/mailtm/token", async (req: Request, res: Response): Promise<void> => {
+  const { address, password } = req.body || {};
+  if (!address || !password) {
+    res.status(400).json({ error: "address and password are required" });
     return;
   }
   try {
-    const targetUrl = `https://www.1secmail.com/api/v1/?action=readMessage&login=${encodeURIComponent(login as string)}&domain=${encodeURIComponent(domain as string)}&id=${encodeURIComponent(id as string)}`;
-    const data = await fetchWithFallback(targetUrl);
+    const tokenRes = await proxyJsonFetch(`${MAILTM_BASE}/token`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ address, password })
+    });
+    if (tokenRes.status >= 400 || !tokenRes.data?.token) {
+      res.status(tokenRes.status >= 400 ? tokenRes.status : 401).json({
+        error: tokenRes.data?.message || "Invalid email or password"
+      });
+      return;
+    }
+    res.json({
+      id: tokenRes.data.id,
+      token: tokenRes.data.token
+    });
+  } catch (err: any) {
+    res.status(502).json({ error: err?.message || "Mail.tm authentication failed" });
+  }
+});
+
+app.get("/api/temp-mail/mailtm/messages", async (req: Request, res: Response): Promise<void> => {
+  const authHeader = req.headers.authorization || (req.query.token ? `Bearer ${String(req.query.token)}` : "");
+  if (!authHeader.startsWith("Bearer ")) {
+    res.status(401).json({ error: "Missing Authorization Bearer token" });
+    return;
+  }
+  try {
+    const { status, data } = await proxyJsonFetch(`${MAILTM_BASE}/messages?page=1`, {
+      headers: { Authorization: authHeader }
+    });
+    if (status >= 400) {
+      res.status(status).json({ error: data?.message || data?.detail || "Failed to fetch Mail.tm messages" });
+      return;
+    }
+    const items = Array.isArray(data) ? data : Array.isArray(data?.["hydra:member"]) ? data["hydra:member"] : [];
+    res.json({ messages: items });
+  } catch (err: any) {
+    res.status(502).json({ error: err?.message || "Mail.tm messages fetch failed" });
+  }
+});
+
+app.get("/api/temp-mail/mailtm/messages/:id", async (req: Request, res: Response): Promise<void> => {
+  const authHeader = req.headers.authorization || (req.query.token ? `Bearer ${String(req.query.token)}` : "");
+  const msgId = req.params.id;
+  if (!authHeader.startsWith("Bearer ") || !msgId) {
+    res.status(401).json({ error: "Missing Authorization token or message ID" });
+    return;
+  }
+  try {
+    const { status, data } = await proxyJsonFetch(`${MAILTM_BASE}/messages/${encodeURIComponent(msgId)}`, {
+      headers: { Authorization: authHeader }
+    });
+    if (status >= 400) {
+      res.status(status).json({ error: data?.message || data?.detail || "Failed to fetch Mail.tm message" });
+      return;
+    }
     res.json(data);
   } catch (err: any) {
-    console.error("Message detail proxy fetch error:", err);
-    res.status(500).json({ error: "Failed to fetch message details" });
+    res.status(502).json({ error: err?.message || "Mail.tm message fetch failed" });
+  }
+});
+
+app.delete("/api/temp-mail/mailtm/messages/:id", async (req: Request, res: Response): Promise<void> => {
+  const authHeader = req.headers.authorization || "";
+  const msgId = req.params.id;
+  if (!authHeader.startsWith("Bearer ") || !msgId) {
+    res.status(401).json({ error: "Missing Authorization token or message ID" });
+    return;
+  }
+  try {
+    const { status, data } = await proxyJsonFetch(`${MAILTM_BASE}/messages/${encodeURIComponent(msgId)}`, {
+      method: "DELETE",
+      headers: { Authorization: authHeader }
+    });
+    if (status >= 400) {
+      res.status(status).json({ error: data?.message || "Failed to delete message" });
+      return;
+    }
+    res.json({ ok: true });
+  } catch (err: any) {
+    res.status(502).json({ error: err?.message || "Mail.tm delete failed" });
+  }
+});
+
+app.post("/api/temp-mail/guerrilla/init", async (_req: Request, res: Response): Promise<void> => {
+  try {
+    const { status, data } = await proxyJsonFetch(`${GUERRILLA_BASE}?f=get_email_address&lang=en`);
+    if (status >= 400 || !data?.email_addr || !data?.sid_token) {
+      res.status(status >= 400 ? status : 502).json({ error: "Failed to initialize GuerrillaMail inbox" });
+      return;
+    }
+    res.json(data);
+  } catch (err: any) {
+    res.status(502).json({ error: err?.message || "GuerrillaMail unreachable" });
+  }
+});
+
+app.post("/api/temp-mail/guerrilla/set-user", async (req: Request, res: Response): Promise<void> => {
+  const { email_user, sid_token } = req.body || {};
+  if (!email_user || !sid_token) {
+    res.status(400).json({ error: "email_user and sid_token are required" });
+    return;
+  }
+  try {
+    const url = `${GUERRILLA_BASE}?f=set_email_user&email_user=${encodeURIComponent(String(email_user))}&lang=en&sid_token=${encodeURIComponent(String(sid_token))}`;
+    const { status, data } = await proxyJsonFetch(url);
+    if (status >= 400 || !data?.email_addr) {
+      res.status(status >= 400 ? status : 400).json({ error: "Failed to update GuerrillaMail alias" });
+      return;
+    }
+    res.json(data);
+  } catch (err: any) {
+    res.status(502).json({ error: err?.message || "GuerrillaMail set-user failed" });
+  }
+});
+
+app.get("/api/temp-mail/guerrilla/messages", async (req: Request, res: Response): Promise<void> => {
+  const sidToken = req.query.sid_token ? String(req.query.sid_token) : "";
+  const offset = req.query.offset ? String(req.query.offset) : "0";
+  if (!sidToken) {
+    res.status(400).json({ error: "sid_token is required" });
+    return;
+  }
+  try {
+    const url = `${GUERRILLA_BASE}?f=get_email_list&offset=${encodeURIComponent(offset)}&sid_token=${encodeURIComponent(sidToken)}`;
+    const { status, data } = await proxyJsonFetch(url);
+    if (status >= 400) {
+      res.status(status).json({ error: "Failed to fetch GuerrillaMail inbox" });
+      return;
+    }
+    res.json({
+      list: Array.isArray(data?.list) ? data.list : [],
+      count: data?.count ?? 0,
+      email: data?.email
+    });
+  } catch (err: any) {
+    res.status(502).json({ error: err?.message || "GuerrillaMail messages fetch failed" });
+  }
+});
+
+app.get("/api/temp-mail/guerrilla/message", async (req: Request, res: Response): Promise<void> => {
+  const sidToken = req.query.sid_token ? String(req.query.sid_token) : "";
+  const id = req.query.id ? String(req.query.id) : "";
+  if (!sidToken || !id) {
+    res.status(400).json({ error: "sid_token and id are required" });
+    return;
+  }
+  try {
+    const url = `${GUERRILLA_BASE}?f=fetch_email&email_id=${encodeURIComponent(id)}&sid_token=${encodeURIComponent(sidToken)}`;
+    const { status, data } = await proxyJsonFetch(url);
+    if (status >= 400) {
+      res.status(status).json({ error: "Failed to read GuerrillaMail email" });
+      return;
+    }
+    res.json(data);
+  } catch (err: any) {
+    res.status(502).json({ error: err?.message || "GuerrillaMail email read failed" });
   }
 });
 
@@ -737,7 +967,7 @@ async function startServer() {
   } else {
     const distPath = path.join(process.cwd(), "dist");
     app.use(express.static(distPath));
-    app.get("*", (req: Request, res: Response) => {
+    app.get("*", (_req: Request, res: Response) => {
       res.sendFile(path.join(distPath, "index.html"));
     });
     console.log("Production static server boundaries initialized.");

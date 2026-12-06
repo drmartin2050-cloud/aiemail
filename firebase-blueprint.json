@@ -27,6 +27,7 @@
         "folderId": { "type": "string" },
         "isBroken": { "type": "boolean" },
         "faviconUrl": { "type": "string" },
+        "visitCount": { "type": "number" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },

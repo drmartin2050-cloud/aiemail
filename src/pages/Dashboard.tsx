@@ -62,6 +62,7 @@ export function Dashboard({
   const { t, language, dir } = useLanguage();
   const [auditing, setAuditing] = useState(false);
   const [auditReport, setAuditReport] = useState<number | null>(null);
+  const [auditError, setAuditError] = useState<string | null>(null);
   const [merging, setMerging] = useState(false);
   const [mergeReport, setMergeReport] = useState<{ b: number; e: number } | null>(null);
 
@@ -72,11 +73,12 @@ export function Dashboard({
   const handleAuditRun = async () => {
     setAuditing(true);
     setAuditReport(null);
+    setAuditError(null);
     try {
       const deadCount = await auditAllSavedWebsites();
       setAuditReport(deadCount);
-    } catch (err) {
-      console.error(err);
+    } catch (err: any) {
+      setAuditError(err?.message || (language === "ar" ? "تعذر إتمام فحص الروابط الآن." : "Failed to complete URL audit."));
     } finally {
       setAuditing(false);
     }
@@ -88,11 +90,11 @@ export function Dashboard({
     try {
       const report = await mergeDuplicates();
       setMergeReport({
-        b: report.mergedBookmarksCount,
-        e: report.mergedEmailsCount
+        b: report?.mergedBookmarks ?? 0,
+        e: report?.mergedEmails ?? 0
       });
-    } catch (err) {
-      console.error(err);
+    } catch (err: any) {
+      setAuditError(err?.message || (language === "ar" ? "تعذر دمج المكررات." : "Failed to merge duplicates."));
     } finally {
       setMerging(false);
     }
@@ -101,8 +103,14 @@ export function Dashboard({
   return (
     <div className="space-y-6" id="dashboard_view_container">
       {/* Dynamic Alerts Center */}
-      {(auditReport !== null || mergeReport !== null || brokenLinksCount > 0) && (
+      {(auditReport !== null || auditError !== null || mergeReport !== null || brokenLinksCount > 0) && (
         <div className="space-y-3" id="dashboard_notifiers_stack">
+          {auditError && (
+            <div className="bg-rose-50 dark:bg-rose-950/20 border border-rose-200/50 dark:border-rose-900/30 p-4 rounded-xl flex items-center gap-3 text-rose-800 dark:text-rose-300 text-xs font-semibold" id="audit_error_alert_strip">
+              <AlertTriangle className="h-4.5 w-4.5 text-rose-500 shrink-0" />
+              <span>{auditError}</span>
+            </div>
+          )}
           {brokenLinksCount > 0 && (
             <div className="bg-rose-50 dark:bg-rose-950/20 border border-rose-200/50 dark:border-rose-900/30 p-4 rounded-xl flex items-center gap-3 text-rose-800 dark:text-rose-300 text-xs font-semibold" id="recent_broken_alert_strip">
               <ShieldAlert className="h-4.5 w-4.5 text-rose-500 animate-pulse shrink-0" />

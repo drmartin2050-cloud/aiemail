@@ -108,7 +108,7 @@ function WorkspaceApp() {
   // inline addition form states
   const [newFolderName, setNewFolderName] = useState("");
   const [newTagName, setNewTagName] = useState("");
-  const [newTagColor, setNewTagColor] = useState("bg-indigo-500 text-white");
+  const [newTagColor, setNewTagColor] = useState("#6366f1");
 
   // Editing payloads
   const [editingBookmark, setEditingBookmark] = useState<Bookmark | undefined>(undefined);
@@ -130,7 +130,7 @@ function WorkspaceApp() {
       // Ctrl + F -> Focus search input
       if (e.ctrlKey && e.key.toLowerCase() === "f") {
         e.preventDefault();
-        const sInput = document.getElementById("input_search_query");
+        const sInput = document.getElementById("universal_search_input");
         if (sInput) sInput.focus();
       }
     };
@@ -276,7 +276,7 @@ function WorkspaceApp() {
     await saveFolder({
       name: newFolderName.trim(),
       parentId: null,
-      type: "bookmark"
+      type: "all"
     });
     setNewFolderName("");
     setFModalOpen(false);
@@ -293,20 +293,36 @@ function WorkspaceApp() {
     setTModalOpen(false);
   };
 
-  // Import-export proxy hooks
+  // Import-export proxy hooks synced to active workspace (LocalDB + Firestore when signed in)
   const invokeJsonImport = async (jsonText: string) => {
     try {
       const parsed = JSON.parse(jsonText);
-      if (parsed.version && parsed.bookmarks && parsed.emails) {
-        // Hydrate local databases
-        localStorage.setItem("sm_bookmarks", JSON.stringify(parsed.bookmarks));
-        localStorage.setItem("sm_emails", JSON.stringify(parsed.emails));
-        if (parsed.folders) localStorage.setItem("sm_folders", JSON.stringify(parsed.folders));
-        if (parsed.tags) localStorage.setItem("sm_tags", JSON.stringify(parsed.tags));
-        await refreshAll();
-        return true;
+      const hasValidArrays = Array.isArray(parsed.bookmarks) && Array.isArray(parsed.emails);
+      if (!hasValidArrays) return false;
+
+      if (Array.isArray(parsed.folders)) {
+        for (const f of parsed.folders) {
+          if (f && f.name) await saveFolder({ id: f.id, name: f.name, parentId: f.parentId ?? null, type: f.type || "all" });
+        }
       }
-      return false;
+      if (Array.isArray(parsed.tags)) {
+        for (const tg of parsed.tags) {
+          if (tg && tg.name) await saveTag({ id: tg.id, name: tg.name, color: tg.color || "#6366f1" });
+        }
+      }
+      for (const b of parsed.bookmarks) {
+        if (b && b.url) await saveBookmark(b);
+      }
+      for (const em of parsed.emails) {
+        if (em && em.email) await saveEmail(em);
+      }
+      if (Array.isArray(parsed.prompts)) {
+        for (const pr of parsed.prompts) {
+          if (pr && pr.promptText) await savePrompt(pr);
+        }
+      }
+      await refreshAll();
+      return true;
     } catch (err) {
       console.error(err);
       return false;
@@ -496,6 +512,7 @@ function WorkspaceApp() {
                     onToggleEmailFavorite={handleToggleEmailFork}
                     onRecordEmailTouch={registerEmailTouchPoint}
                     onMoveToFolder={handleMoveToFolder}
+                    onMergeDuplicates={mergeDuplicates}
                   />
                 )}
 
@@ -520,6 +537,11 @@ function WorkspaceApp() {
                 {/* 5. Settings Board */}
                 {activeSection === "settings" && (
                   <Settings
+                    bookmarks={bookmarks}
+                    emails={emails}
+                    folders={folders}
+                    tags={tags}
+                    prompts={prompts}
                     onImportBookmarksHTML={importBookmarksHTML}
                     onImportJSON={invokeJsonImport}
                     onRefresh={refreshAll}
@@ -546,7 +568,12 @@ function WorkspaceApp() {
 
                 {/* 8. Deployment Platforms Guides & Complete SaaS Product Landing */}
                 {activeSection === "deployment" && (
-                  <DeploymentAndLanding />
+                  <DeploymentAndLanding
+                    bookmarks={bookmarks}
+                    onSaveBookmark={saveBookmark}
+                    onDeleteBookmark={deleteBookmark}
+                    onToggleBookmarkFavorite={handleToggleBookmarkFork}
+                  />
                 )}
 
                 {/* 9. Dedicated Bookmarks Link Registration Page */}
@@ -575,7 +602,15 @@ function WorkspaceApp() {
       />
 
       {/* 24 Hours Automated database backup prompt router */}
-      <AutomatedBackupPrompt />
+      <AutomatedBackupPrompt
+        bookmarks={bookmarks}
+        emails={emails}
+        folders={folders}
+        tags={tags}
+        prompts={prompts}
+        trashBookmarks={trashBookmarks}
+        trashEmails={trashEmails}
+      />
 
       {/* MODAL 1: Add/Edit Bookmark popup */}
       <AddBookmarkModal
@@ -675,15 +710,19 @@ function WorkspaceApp() {
                 <label className="text-[10px] uppercase font-bold text-gray-400 block tracking-widest">تحديد اللون</label>
                 <div className="flex gap-2.5 justify-center">
                   {[
-                    "bg-indigo-500 text-white", "bg-emerald-500 text-white",
-                    "bg-rose-500 text-white", "bg-amber-500 text-white", "bg-purple-500 text-white"
+                    { hex: "#6366f1", name: "indigo" },
+                    { hex: "#10b981", name: "emerald" },
+                    { hex: "#f43f5e", name: "rose" },
+                    { hex: "#f59e0b", name: "amber" },
+                    { hex: "#a855f7", name: "purple" }
                   ].map((col) => (
                     <button
-                      key={col}
-                      id={`btn_tag_color_${col.split("-")[1]}`}
+                      key={col.hex}
+                      id={`btn_tag_color_${col.name}`}
                       type="button"
-                      onClick={() => setNewTagColor(col)}
-                      className={`h-6.5 w-6.5 rounded-full ${col.split(" ")[0]} border-2 transition ${newTagColor === col ? "border-gray-900 dark:border-white scale-110" : "border-transparent"}`}
+                      onClick={() => setNewTagColor(col.hex)}
+                      style={{ backgroundColor: col.hex }}
+                      className={`h-6.5 w-6.5 rounded-full border-2 transition cursor-pointer ${newTagColor === col.hex ? "border-gray-900 dark:border-white scale-110" : "border-transparent"}`}
                     />
                   ))}
                 </div>

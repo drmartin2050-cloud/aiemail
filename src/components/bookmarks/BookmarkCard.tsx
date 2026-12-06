@@ -192,18 +192,20 @@ export function BookmarkCard({
 
           <div className="flex items-center gap-1 shrink-0">
             {bookmark.url && !isPreview && (
-              <button
+              <a
                 id={`btn_preview_site_${bookmark.id}`}
+                href={bookmark.url}
+                target="_blank"
+                rel="noopener noreferrer"
                 onClick={(e) => {
                   e.stopPropagation();
                   if (onVisit) onVisit(bookmark.id);
-                  window.open(bookmark.url, "_blank");
                 }}
                 className="p-1.5 rounded-lg border border-indigo-100 dark:border-indigo-950/40 bg-indigo-50/50 hover:bg-indigo-100 dark:bg-indigo-950/20 dark:hover:bg-indigo-900/45 text-indigo-600 dark:text-indigo-400 transition cursor-pointer flex items-center justify-center shrink-0"
                 title={language === "ar" ? "معاينة سريعة للموقع في نافذة جديدة" : "Quick site preview in new tab"}
               >
                 <Eye className="h-4 w-4" />
-              </button>
+              </a>
             )}
 
             {bookmark.url && !isPreview && (
@@ -363,94 +365,21 @@ export function BookmarkCard({
         )}
       </div>
 
-      {/* QR Code Modal Overlay with glass-morphism and actions */}
+      {/* QR Code Modal Overlay */}
       {showQrModal && (
         <div 
           id={`qr_modal_overlay_${bookmark.id}`}
           className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 backdrop-blur-md animate-fade-in"
           onClick={() => setShowQrModal(false)}
         >
-          {/* Print specific style overrides block */}
-          <style dangerouslySetInnerHTML={{__html: `
-            @media print {
-              body {
-                background: white !important;
-                color: black !important;
-              }
-              /* Hide all standard elements in screen layout */
-              body > * {
-                display: none !important;
-              }
-              #root {
-                display: none !important;
-              }
-              /* Display the custom printable QR label frame exclusively */
-              #print_label_workspace_${bookmark.id} {
-                display: flex !important;
-                position: fixed !important;
-                inset: 0 !important;
-                background: white !important;
-                z-index: 99999999 !important;
-                flex-direction: column !important;
-                align-items: center !important;
-                justify-content: center !important;
-                padding: 40px !important;
-              }
-              #print_label_img_${bookmark.id} {
-                filter: none !important;
-                -webkit-filter: none !important;
-                background: white !important;
-                border: 2px solid #000000 !important;
-                padding: 12px !important;
-                width: 250px !important;
-                height: 250px !important;
-                object-contain: fill !important;
-              }
-              #print_label_title_${bookmark.id} {
-                font-family: system-ui, -apple-system, sans-serif !important;
-                font-size: 18px !important;
-                font-weight: 800 !important;
-                margin-top: 16px !important;
-                color: black !important;
-                text-align: center !important;
-              }
-              #print_label_url_${bookmark.id} {
-                font-family: monospace !important;
-                font-size: 11px !important;
-                color: #555555 !important;
-                margin-top: 6px !important;
-                text-align: center !important;
-              }
-            }
-          `}} />
-
-          {/* Hidden Print Container for Labels */}
-          <div 
-            id={`print_label_workspace_${bookmark.id}`} 
-            className="hidden"
-          >
-            <img
-              id={`print_label_img_${bookmark.id}`}
-              src={`https://api.qrserver.com/v1/create-qr-code/?size=300x300&data=${encodeURIComponent(bookmark.url || "")}`}
-              alt="QR Label"
-              referrerPolicy="no-referrer"
-            />
-            <div id={`print_label_title_${bookmark.id}`}>
-              {bookmark.title || "Bookmark QR Code"}
-            </div>
-            <div id={`print_label_url_${bookmark.id}`}>
-              {bookmark.url}
-            </div>
-          </div>
-
           <div 
             id={`qr_modal_card_${bookmark.id}`}
-            className="bg-white/80 dark:bg-gray-950/75 backdrop-blur-xl border border-white/25 dark:border-gray-800/60 rounded-3xl p-6 max-w-sm w-full shadow-2xl relative space-y-4 animate-scale-up"
+            className="bg-white/90 dark:bg-gray-950/90 backdrop-blur-xl border border-white/25 dark:border-gray-800/60 rounded-3xl p-6 max-w-sm w-full shadow-2xl relative space-y-4 animate-scale-up"
             onClick={(e) => e.stopPropagation()}
             style={{ direction: language === "ar" ? "rtl" : "ltr" }}
           >
             {/* Header */}
-            <div className={`flex items-center justify-between pb-3 border-b border-gray-100 dark:border-gray-800/80 ${language === "ar" ? "flex-row-reverse" : "flex-row"}`}>
+            <div className={`qr-print-hide flex items-center justify-between pb-3 border-b border-gray-100 dark:border-gray-800/80 ${language === "ar" ? "flex-row-reverse" : "flex-row"}`}>
               <h3 className="font-sans font-black text-sm text-gray-900 dark:text-white flex items-center gap-1.5">
                 <QrCode className="h-4.5 w-4.5 text-indigo-500" />
                 <span>{language === "ar" ? "رمز الاستجابة السريعة (QR)" : "QR Code Presentation"}</span>
@@ -464,36 +393,37 @@ export function BookmarkCard({
               </button>
             </div>
 
-            {/* QR Wrapper */}
-            <div className="flex flex-col items-center justify-center p-5 bg-indigo-50/50 dark:bg-indigo-950/25 border border-dashed border-indigo-200 dark:border-indigo-900/40 rounded-2xl relative">
-              <img
-                src={`https://api.qrserver.com/v1/create-qr-code/?size=250x250&data=${encodeURIComponent(bookmark.url || "")}`}
-                alt="QR Code"
-                referrerPolicy="no-referrer"
-                className="h-48 w-48 rounded-lg bg-white p-2.5 shadow-md border border-gray-150 dark:border-gray-800 object-contain mx-auto dark:invert dark:bg-black dark:border-gray-700"
-              />
-              <span className="text-[10px] font-mono text-gray-450 dark:text-gray-500 mt-2.5">
-                https://api.qrserver.com/
-              </span>
-            </div>
+            {/* Printable QR Label Container */}
+            <div className="qr-print-label space-y-3">
+              <div className="flex flex-col items-center justify-center p-5 bg-indigo-50/50 dark:bg-indigo-950/25 border border-dashed border-indigo-200 dark:border-indigo-900/40 rounded-2xl relative">
+                <img
+                  src={`https://api.qrserver.com/v1/create-qr-code/?size=250x250&data=${encodeURIComponent(bookmark.url || "")}`}
+                  alt="QR Code"
+                  referrerPolicy="no-referrer"
+                  className="h-48 w-48 rounded-lg bg-white p-2.5 shadow-md border border-gray-150 dark:border-gray-800 object-contain mx-auto"
+                />
+                <span className="text-[10px] font-mono text-gray-450 dark:text-gray-500 mt-2.5 qr-print-hide">
+                  qrserver.com
+                </span>
+              </div>
 
-            {/* Info */}
-            <div className="text-center space-y-1">
-              <h4 className="font-sans font-bold text-xs text-gray-900 dark:text-white truncate max-w-xs mx-auto">
-                {bookmark.title || t("noFolder").substring(3)}
-              </h4>
-              <p className="text-[10.5px] font-mono text-indigo-600 dark:text-indigo-400 truncate max-w-xs mx-auto select-all">
-                {bookmark.url}
-              </p>
+              <div className="text-center space-y-1">
+                <h4 className="font-sans font-bold text-xs text-gray-900 dark:text-white truncate max-w-xs mx-auto">
+                  {bookmark.title || t("noFolder").substring(3)}
+                </h4>
+                <p className="text-[10.5px] font-mono text-indigo-600 dark:text-indigo-400 truncate max-w-xs mx-auto select-all">
+                  {bookmark.url}
+                </p>
+              </div>
             </div>
 
             {/* Print and Download Actions Row */}
-            <div className="grid grid-cols-2 gap-2.5 pt-1">
+            <div className="qr-print-hide grid grid-cols-2 gap-2.5 pt-1">
               <button
                 type="button"
                 onClick={async () => {
+                  const qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=250x250&data=${encodeURIComponent(bookmark.url || "")}`;
                   try {
-                    const qrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=250x250&data=${encodeURIComponent(bookmark.url || "")}`;
                     const response = await fetch(qrUrl);
                     const blob = await response.blob();
                     const blobUrl = window.URL.createObjectURL(blob);
@@ -504,9 +434,14 @@ export function BookmarkCard({
                     link.click();
                     document.body.removeChild(link);
                     window.URL.revokeObjectURL(blobUrl);
-                  } catch (err) {
-                    console.error("Direct fetch download failing, redirection fallback applied", err);
-                    window.open(`https://api.qrserver.com/v1/create-qr-code/?size=250x250&data=${encodeURIComponent(bookmark.url || "")}`, "_blank");
+                  } catch {
+                    const fallbackLink = document.createElement("a");
+                    fallbackLink.href = qrUrl;
+                    fallbackLink.target = "_blank";
+                    fallbackLink.rel = "noopener noreferrer";
+                    document.body.appendChild(fallbackLink);
+                    fallbackLink.click();
+                    document.body.removeChild(fallbackLink);
                   }
                 }}
                 className="flex items-center justify-center gap-1.5 py-2 px-3 bg-indigo-50 dark:bg-indigo-950/45 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300 border border-indigo-150/40 dark:border-indigo-900/50 rounded-xl text-xs font-sans font-black transition cursor-pointer"
@@ -517,7 +452,13 @@ export function BookmarkCard({
 
               <button
                 type="button"
-                onClick={() => window.print()}
+                onClick={() => {
+                  document.body.classList.add("printing-qr");
+                  const cleanup = () => document.body.classList.remove("printing-qr");
+                  window.addEventListener("afterprint", cleanup, { once: true });
+                  window.print();
+                  setTimeout(cleanup, 1500);
+                }}
                 className="flex items-center justify-center gap-1.5 py-2 px-3 bg-emerald-50 dark:bg-emerald-950/45 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 text-emerald-700 dark:text-emerald-300 border border-emerald-150/40 dark:border-emerald-900/50 rounded-xl text-xs font-sans font-black transition cursor-pointer"
               >
                 <Printer className="h-3.5 w-3.5" />
@@ -526,7 +467,7 @@ export function BookmarkCard({
             </div>
 
             {/* Instructions */}
-            <div className="p-3 bg-indigo-50/30 dark:bg-indigo-950/15 border border-indigo-100/50 dark:border-indigo-950/50 rounded-xl text-center space-y-1">
+            <div className="qr-print-hide p-3 bg-indigo-50/30 dark:bg-indigo-950/15 border border-indigo-100/50 dark:border-indigo-950/50 rounded-xl text-center space-y-1">
               <span className="font-sans font-extrabold text-indigo-700 dark:text-indigo-400 text-xs block">
                 {language === "ar" ? "📱 انتقال فوري للهاتف" : "📱 Instant Mobile Transition"}
               </span>
@@ -540,7 +481,7 @@ export function BookmarkCard({
             {/* Close Button */}
             <button
               onClick={() => setShowQrModal(false)}
-              className="w-full py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-sans font-black cursor-pointer transition shadow-md lg:py-2"
+              className="qr-print-hide w-full py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-sans font-black cursor-pointer transition shadow-md lg:py-2"
             >
               {language === "ar" ? "إغلاق النافذة" : "Close Window"}
             </button>

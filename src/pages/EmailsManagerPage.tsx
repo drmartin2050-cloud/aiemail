@@ -9,9 +9,10 @@ import { useLanguage } from "../contexts/LanguageContext";
 import { 
   Mail, Search, Plus, Filter, RefreshCw, Star, Trash2, Edit, CheckCircle2, 
   AlertTriangle, PhoneCall, Grid, List, Shield, FolderGit, Layers, CheckSquare, 
-  Settings, Users, Network, ExternalLink, Sparkles
+  Settings, Users, Network, ExternalLink, Sparkles, Activity
 } from "lucide-react";
 import { EmailCard } from "../components/emails/EmailCard";
+import { RealTimeEmailManager } from "../components/emails/RealTimeEmailManager";
 
 interface EmailsManagerPageProps {
   emails: EmailContact[];
@@ -22,6 +23,7 @@ interface EmailsManagerPageProps {
   onToggleEmailFavorite: (contact: EmailContact) => void;
   onRecordEmailTouch: (id: string) => void;
   onMoveToFolder: (itemId: string, itemType: "bookmark" | "email", folderId: string | null) => void;
+  onMergeDuplicates?: () => Promise<{ mergedBookmarks: number; mergedEmails: number }>;
 }
 
 export function EmailsManagerPage({
@@ -32,10 +34,15 @@ export function EmailsManagerPage({
   onDeleteEmail,
   onToggleEmailFavorite,
   onRecordEmailTouch,
-  onMoveToFolder
+  onMoveToFolder,
+  onMergeDuplicates
 }: EmailsManagerPageProps) {
   const { t, language } = useLanguage();
   const isAr = language === "ar";
+
+  // Tab state: "directory" | "realtime"
+  const [subTab, setSubTab] = useState<"directory" | "realtime">("directory");
+  const [actionMessage, setActionMessage] = useState<{ type: "success" | "info"; text: string } | null>(null);
 
   // Viewing layout modes: "grid" | "table"
   const [layoutMode, setLayoutMode] = useState<"grid" | "table">("grid");
@@ -121,21 +128,26 @@ export function EmailsManagerPage({
     return result;
   }, [emails, searchQuery, selectedDomain, selectedPriority, selectedCategory, selectedFolderId, statusFilter, sortBy]);
 
-  // Mass action callbacks (Mock with local feedback simulation)
+  // Mass action handlers with inline feedback
   const handleStarAllHighPriority = async () => {
     const highPriorities = emails.filter(e => e.priority === PriorityType.HIGH && !e.favorite);
     if (highPriorities.length === 0) {
-      alert(isAr ? "جميع جهات الاتصال الهامة مُفضلة بالفعل!" : "All high-importance context items are already favorited.");
+      setActionMessage({
+        type: "info",
+        text: isAr ? "جميع جهات الاتصال ذات الأولوية العالية مفضلة بالفعل." : "All high-priority contacts are already favorited."
+      });
       return;
     }
     for (const item of highPriorities) {
       await onToggleEmailFavorite(item);
     }
-    alert(isAr ? `تم تفضيل عدد (${highPriorities.length}) من حسابات الأولوية العالية الهامة!` : `Successfully favorited (${highPriorities.length}) high-priority contacts!`);
+    setActionMessage({
+      type: "success",
+      text: isAr ? `تم تفضيل عدد (${highPriorities.length}) من حسابات الأولوية العالية.` : `Favorited (${highPriorities.length}) high-priority contacts.`
+    });
   };
 
-  const handleMergeDuplicateContacts = () => {
-    // Check duplicates based on matching email names
+  const handleMergeDuplicateContacts = async () => {
     const emailsCountMap: Record<string, number> = {};
     emails.forEach(e => {
       const norm = e.email.trim().toLowerCase();
@@ -143,19 +155,87 @@ export function EmailsManagerPage({
     });
     const duplicates = Object.values(emailsCountMap).filter(v => v > 1).length;
     if (duplicates === 0) {
-      alert(isAr ? "حسنًا! لا تتوفر أي إيميلات جهات اتصال متكررة بقاعدة البيانات." : "Great! No duplicate contacts found with identical email addresses.");
+      setActionMessage({
+        type: "info",
+        text: isAr ? "لا توجد أي عناوين بريد مكررة في قاعدة البيانات." : "No duplicate contacts found with identical email addresses."
+      });
+      return;
+    }
+    if (onMergeDuplicates) {
+      const res = await onMergeDuplicates();
+      setActionMessage({
+        type: "success",
+        text: isAr
+          ? `تم دمج (${res.mergedEmails}) جهات اتصال مكررة بنجاح.`
+          : `Merged (${res.mergedEmails}) duplicate email contacts.`
+      });
     } else {
-      alert(isAr 
-        ? `تم الكشف عن (${duplicates}) جهات اتصال مكررة. يرجى تصفيتهم بشكل مفصل أو دمجهم عبر المساعد الذكي بالأيقونة العائمة أسفل اليمين.` 
-        : `Detected (${duplicates}) redundant entries. Merge or purge duplicates using the AI Assistant toggle inside the float panel.`);
+      setActionMessage({
+        type: "info",
+        text: isAr
+          ? `تم اكتشاف (${duplicates}) عناوين بريد مكررة.`
+          : `Detected (${duplicates}) duplicate email entries.`
+      });
     }
   };
 
   return (
     <div className="space-y-6" id="emails_advanced_control_page">
+      {actionMessage && (
+        <div
+          className={`p-3.5 rounded-xl border text-xs font-semibold flex items-center justify-between gap-3 ${
+            actionMessage.type === "success"
+              ? "bg-emerald-50 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-900/40 text-emerald-700 dark:text-emerald-300"
+              : "bg-indigo-50 dark:bg-indigo-950/30 border-indigo-200 dark:border-indigo-900/40 text-indigo-700 dark:text-indigo-300"
+          }`}
+        >
+          <span>{actionMessage.text}</span>
+          <button
+            type="button"
+            onClick={() => setActionMessage(null)}
+            className="text-xs font-bold opacity-75 hover:opacity-100 cursor-pointer"
+          >
+            ✕
+          </button>
+        </div>
+      )}
       
-      {/* 1. Upper Statistics Strip */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4" style={{ direction: isAr ? "rtl" : "ltr" }}>
+      {/* Dynamic Sub-navigation / Mode Switcher bar */}
+      <div className="flex border-b border-gray-150 dark:border-gray-800" style={{ direction: isAr ? "rtl" : "ltr" }}>
+        <button
+          onClick={() => setSubTab("directory")}
+          className={`px-5 py-3 text-xs font-sans font-black tracking-wider transition-all border-b-2 flex items-center gap-2 cursor-pointer ${
+            subTab === "directory"
+              ? "border-indigo-600 text-indigo-700 dark:text-indigo-400 font-extrabold"
+              : "border-transparent text-gray-500 hover:text-gray-950 dark:hover:text-gray-300"
+          }`}
+        >
+          <Users className="h-4 w-4 text-indigo-505" />
+          <span>{isAr ? "دليل جهات اتصال البريد" : "Email Contacts Directory"}</span>
+        </button>
+
+        <button
+          onClick={() => setSubTab("realtime")}
+          className={`px-5 py-3 text-xs font-sans font-black tracking-wider transition-all border-b-2 flex items-center gap-2 cursor-pointer relative ${
+            subTab === "realtime"
+              ? "border-emerald-500 text-emerald-600 dark:text-emerald-400 font-extrabold"
+              : "border-transparent text-gray-500 hover:text-gray-950 dark:hover:text-gray-300"
+          }`}
+        >
+          <Activity className="h-4 w-4 text-emerald-505 animate-pulse" />
+          <span>{isAr ? "مستمع رموز التحقق والبريد الفوري" : "Live Code Listener / Temp Inbox"}</span>
+          <span className="absolute top-1.5 right-1 px-1 py-0.2 rounded bg-emerald-500 text-white font-mono text-[8px] tracking-tight scale-90 animate-pulse font-black leading-none">
+            LIVE
+          </span>
+        </button>
+      </div>
+
+      {subTab === "realtime" ? (
+        <RealTimeEmailManager language={language} />
+      ) : (
+        <>
+          {/* 1. Upper Statistics Strip */}
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4" style={{ direction: isAr ? "rtl" : "ltr" }}>
         
         {/* Total valid accounts */}
         <div className="bg-white dark:bg-gray-901 border border-gray-150/50 dark:border-gray-800/80 p-4 rounded-2xl shadow-xs">
@@ -560,6 +640,8 @@ export function EmailsManagerPage({
         </div>
 
       </div>
+      </>
+      )}
 
     </div>
   );

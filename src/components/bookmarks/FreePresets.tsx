@@ -6,6 +6,7 @@
 import React, { useState, useEffect, useMemo } from "react";
 import { useLanguage } from "../../contexts/LanguageContext";
 import { Bookmark, CategoryType } from "../../types";
+import { fetchTelemetryPing } from "../../services/telemetry";
 import { 
   Sparkles, Plus, Check, ExternalLink, ShieldCheck, Cpu, Globe, Rocket, HelpCircle, 
   Mail, Key, ShieldAlert, ArrowRight, ClipboardCheck, Trash2, User, Users, CheckCircle, 
@@ -82,6 +83,7 @@ export function FreePresets({ bookmarks, onAddPresetBookmark }: FreePresetsProps
   const [activeDiagGuide, setActiveDiagGuide] = useState<string | null>(null);
   const [diagnosticsResults, setDiagnosticsResults] = useState<Record<string, { status: "success" | "warning" | "error"; textAr: string; textEn: string; codeCheckStatus: string }>>({});
   const [selectedFixService, setSelectedFixService] = useState<string | null>(null);
+  const [confirmWipe, setConfirmWipe] = useState(false);
 
   const triggerToast = (msg: string) => {
     setToastMessage(msg);
@@ -90,55 +92,103 @@ export function FreePresets({ bookmarks, onAddPresetBookmark }: FreePresetsProps
     }, 4500);
   };
 
-  const handleRunDiagnostics = () => {
+  const handleRunDiagnostics = async () => {
     setDiagnosticProgress("testing");
-    setTimeout(() => {
-      const results: Record<string, { status: "success" | "warning" | "error"; textAr: string; textEn: string; codeCheckStatus: string }> = {
-        "google-ai": {
-          status: "warning",
-          textAr: "مفتاح API غير متوفر محلياً بالكامل بالمتصفح. يلزم جلب مفتاح مجاني (Gemini SDK Key) وتخزينه لحسابك ليحصل على صلاحيات الاستجابة الفائقة.",
-          textEn: "Local API integration key missing. Acquiring a free developer Gemini token is highly recommended.",
-          codeCheckStatus: "451 Geo-IP Restricted / Key Required"
-        },
-        "canva-studio": {
-          status: "success",
-          textAr: "موقع Canva وسيرفرات التصميم التابعة له تعمل بشكل ممتاز ودون قيود اتصال إقليمية.",
-          textEn: "Canva design ecosystem is fully reachable with no ISP blockades detected.",
-          codeCheckStatus: "200 Connected"
-        },
-        "firebase-console": {
-          status: "warning",
-          textAr: "سيرفرات حماية Firebase نشطة. يوصى بمراجعة وتأمين ملف قواعد البيانات (Firestore Security Rules) للسماح بالولوج السلس.",
-          textEn: "Firebase console is live. Review security rules schema to unlock public CRUD operations.",
-          codeCheckStatus: "302 Redirect Config Check"
-        },
-        "openai-platform": {
-          status: "error",
-          textAr: "خدمات OpenAI تتطلب تعيين مفتاح ترخيص API صالح ومصادقة إقليمية لتخطي قيود حجب الاستعلام بالمتصفح.",
-          textEn: "OpenAI platform requires a valid authorization Bearer Key and regional IP mapping.",
-          codeCheckStatus: "401 Unauthorized"
-        },
-        "groq-console": {
-          status: "error",
-          textAr: "مفاتيح Groq Llama 3 غير مدروجة. يقتضي جلب توكن مجاني من لوحة التحكم لإرسال الاستعلامات عالية الكفاءة والسريعة.",
-          textEn: "Groq high-speed token is missing. Get a free console API configuration key to use this pipeline.",
-          codeCheckStatus: "401 Key Blocked"
-        },
-        "huggingface-spaces": {
-          status: "success",
-          textAr: "نطاقات Hugging Face والـ Spaces مفتوحة المصدر متاحة بنجاح للتحميل وتفعيل الموديلات مجاناً.",
-          textEn: "Hugging Face network domains resolved in active session context.",
-          codeCheckStatus: "200 Authorized"
+    try {
+      const ping = await fetchTelemetryPing();
+      const mapTarget = (targetId: string) => ping.targets.find((item) => item.id === targetId);
+
+      const googleAi = mapTarget("google-ai");
+      const canva = mapTarget("canva-studio");
+      const firebase = mapTarget("firebase");
+      const openai = mapTarget("openai");
+      const groq = mapTarget("groq");
+      const huggingface = mapTarget("huggingface");
+
+      const formatTargetStatus = (
+        entry: ReturnType<typeof mapTarget>,
+        extraNoteAr: string,
+        extraNoteEn: string,
+        forceWarn: boolean = false
+      ): { status: "success" | "warning" | "error"; textAr: string; textEn: string; codeCheckStatus: string } => {
+        if (!entry || !entry.reachable) {
+          return {
+            status: "error",
+            textAr: `تعذر الوصول إلى الخدمة من الخادم (${entry?.error || "فشل الشبكة"}). ${extraNoteAr}`,
+            textEn: `Endpoint unreachable from server (${entry?.error || "Network error"}). ${extraNoteEn}`,
+            codeCheckStatus: entry?.status ? `HTTP ${entry.status} (${entry.latencyMs}ms)` : "Unreachable"
+          };
         }
+        const statusCodeText = `HTTP ${entry.status ?? "OK"} · ${entry.latencyMs}ms`;
+        if (forceWarn || (entry.status !== null && entry.status >= 400)) {
+          return {
+            status: "warning",
+            textAr: `المضيف متصل (${entry.latencyMs}ms). ${extraNoteAr}`,
+            textEn: `Host reachable (${entry.latencyMs}ms). ${extraNoteEn}`,
+            codeCheckStatus: statusCodeText
+          };
+        }
+        return {
+          status: "success",
+          textAr: `متصل ويستجيب بنجاح من الخادم (${entry.latencyMs}ms).`,
+          textEn: `Live and reachable from server (${entry.latencyMs}ms).`,
+          codeCheckStatus: statusCodeText
+        };
       };
+
+      const results: Record<string, { status: "success" | "warning" | "error"; textAr: string; textEn: string; codeCheckStatus: string }> = {
+        "google-ai": formatTargetStatus(
+          googleAi,
+          ping.geminiConfigured
+            ? "مفتاح GEMINI_API_KEY مفعّل وجاهز على الخادم."
+            : "مفتاح GEMINI_API_KEY غير مضبوط في بيئة الخادم.",
+          ping.geminiConfigured
+            ? "Server GEMINI_API_KEY is configured and active."
+            : "Server GEMINI_API_KEY is missing in environment.",
+          !ping.geminiConfigured
+        ),
+        "canva-studio": formatTargetStatus(
+          canva,
+          "بوابة Canva قابلة للوصول.",
+          "Canva web endpoint responded."
+        ),
+        "firebase-console": formatTargetStatus(
+          firebase,
+          "واجهة Firestore متصلة.",
+          "Firestore backend endpoint reachable."
+        ),
+        "openai-platform": formatTargetStatus(
+          openai,
+          "يتطلب رمز مصادقة OpenAI عند استخدام خدماتهم مباشرة.",
+          "Requires an OpenAI Bearer key if invoked directly."
+        ),
+        "groq-console": formatTargetStatus(
+          groq,
+          "يتطلب رمز Groq Console للاتصال المباشر.",
+          "Requires a Groq API key for direct inference."
+        ),
+        "huggingface-spaces": formatTargetStatus(
+          huggingface,
+          "خادم Hugging Face متصل.",
+          "Hugging Face endpoint is reachable."
+        )
+      };
+
       setDiagnosticsResults(results);
       setDiagnosticProgress("done");
       triggerToast(
-        isAr 
-          ? "✅ تم اكتمال فحص حالة المنصات والمفاتيح الأمنية بنجاح!" 
-          : "✅ Connectivity & API credentials diagnostic check finalized successfully!"
+        isAr
+          ? "✅ اكتمل الفحص الفعلي لحالة الخوادم ومفاتيح التشغيل!"
+          : "✅ Live server connectivity & configuration diagnostic check completed!"
       );
-    }, 1500);
+    } catch (err: any) {
+      setDiagnosticProgress("done");
+      triggerToast(
+        isAr
+          ? `⚠️ تعذر تشغيل فحص الاتصال الحقيقي: ${err?.message || "خطأ في الشبكة"}`
+          : `⚠️ Failed to run live diagnostics: ${err?.message || "Network error"}`
+      );
+    }
   };
 
   // Presets of all developer engines AND premier free secure email gateways
@@ -406,7 +456,7 @@ export function FreePresets({ bookmarks, onAddPresetBookmark }: FreePresetsProps
     const emailToAdd = inputEmail.trim().toLowerCase();
     if (!emailToAdd) return;
 
-    const emailRegex = /^[a-zA-Z4-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
+    const emailRegex = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
     if (!emailRegex.test(emailToAdd)) {
       triggerToast(
         isAr 
@@ -561,16 +611,15 @@ export function FreePresets({ bookmarks, onAddPresetBookmark }: FreePresetsProps
     fileReader.readAsText(file);
   };
 
-  // --- Wipe Registry Completely ---
-  const handleWipeDatabase = () => {
-    if (window.confirm(isAr ? "تحذير: هل أنت متأكد من مسح جميع الإيميلات وقواعد بيانات العبور نهائياً؟" : "WARNING: Are you sure you want to delete all registered emails permanently?")) {
-      setSavedEmails([]);
-      setActiveEmail("");
-      localStorage.removeItem("sm_sso_emails_list");
-      localStorage.removeItem("sm_sso_active_email");
-      localStorage.removeItem("sm_sso_email");
-      triggerToast(isAr ? "تم تهيئة ومسح قاعدة البيانات بنجاح." : "Auth gateway database formatted successfully.");
-    }
+  // --- Wipe Registry Completely (inline two-step confirmation) ---
+  const handleConfirmWipeDatabase = () => {
+    setSavedEmails([]);
+    setActiveEmail("");
+    setConfirmWipe(false);
+    localStorage.removeItem("sm_sso_emails_list");
+    localStorage.removeItem("sm_sso_active_email");
+    localStorage.removeItem("sm_sso_email");
+    triggerToast(isAr ? "تم تهيئة ومسح قاعدة البيانات بنجاح." : "Auth gateway database formatted successfully.");
   };
 
   // --- Set active ---
@@ -669,25 +718,23 @@ export function FreePresets({ bookmarks, onAddPresetBookmark }: FreePresetsProps
       console.warn("Failed to update clip parameters securely:", e);
     }
 
-    // Launch Window safely
+    // Launch Window safely via anchor element
     setTimeout(() => {
       setLaunchingId(null);
-      const outputWindow = window.open(preset.url, "_blank");
-      if (!outputWindow) {
-        // Fallback node redirection
-        const dummyAnchor = document.createElement("a");
-        dummyAnchor.href = preset.url;
-        dummyAnchor.target = "_blank";
-        dummyAnchor.rel = "noreferrer";
-        dummyAnchor.click();
-      }
+      const dummyAnchor = document.createElement("a");
+      dummyAnchor.href = preset.url;
+      dummyAnchor.target = "_blank";
+      dummyAnchor.rel = "noopener noreferrer";
+      document.body.appendChild(dummyAnchor);
+      dummyAnchor.click();
+      document.body.removeChild(dummyAnchor);
 
       triggerToast(
         isAr
           ? `🚀 تم نسخ بريد العبور النشط (${activeEmail})! جاري الآن فتح ${preset.title} للصق الفوري.`
           : `🚀 Copied active gateway email (${activeEmail})! Opening ${preset.title} in secure external tab.`
       );
-    }, 1200);
+    }, 600);
   };
 
   // --- Filtering & Sorting logic for Thousands of Emails ---
@@ -795,14 +842,34 @@ export function FreePresets({ bookmarks, onAddPresetBookmark }: FreePresetsProps
             </button>
 
             {/* Wipe database completely */}
-            <button
-              onClick={handleWipeDatabase}
-              className="p-2 bg-red-50 hover:bg-red-100 dark:bg-red-950/20 dark:hover:bg-red-950/45 text-red-600 dark:text-red-400 rounded-xl border border-red-200/50 dark:border-red-950/40 transition cursor-pointer flex items-center justify-center gap-1 text-xs font-sans font-bold shadow-xs"
-              title={isAr ? "مسح التهيئة تماماً" : "Restore layout and wipe storage items"}
-            >
-              <Trash2 className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">{isAr ? "مسح الكل" : "Wipe All"}</span>
-            </button>
+            {confirmWipe ? (
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={handleConfirmWipeDatabase}
+                  className="p-2 bg-red-600 hover:bg-red-700 text-white rounded-xl transition cursor-pointer text-xs font-sans font-bold shadow-xs"
+                >
+                  {isAr ? "تأكيد" : "Confirm"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmWipe(false)}
+                  className="p-2 bg-gray-100 dark:bg-gray-800 text-gray-700 dark:text-gray-300 rounded-xl transition cursor-pointer text-xs font-sans font-bold"
+                >
+                  {isAr ? "إلغاء" : "Cancel"}
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setConfirmWipe(true)}
+                className="p-2 bg-red-50 hover:bg-red-100 dark:bg-red-950/20 dark:hover:bg-red-950/45 text-red-600 dark:text-red-400 rounded-xl border border-red-200/50 dark:border-red-950/40 transition cursor-pointer flex items-center justify-center gap-1 text-xs font-sans font-bold shadow-xs"
+                title={isAr ? "مسح التهيئة تماماً" : "Restore layout and wipe storage items"}
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">{isAr ? "مسح الكل" : "Wipe All"}</span>
+              </button>
+            )}
           </div>
         </div>
 
@@ -1087,7 +1154,7 @@ const ai = new GoogleGenAI({
 
 async function askGemini(prompt) {
   const response = await ai.models.generateContent({
-    model: "gemini-3.5-flash",
+    model: "gemini-2.5-flash",
     contents: prompt
   });
   console.log("Response:", response.text);

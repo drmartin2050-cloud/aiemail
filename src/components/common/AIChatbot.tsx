@@ -4,7 +4,7 @@
  */
 
 import React, { useState, useRef, useEffect } from "react";
-import { Bookmark, EmailContact, ChatMessage } from "../../types";
+import { Bookmark, EmailContact, ChatMessage, PriorityType } from "../../types";
 import { useLanguage } from "../../contexts/LanguageContext";
 import { AIService } from "../../services/api";
 import { Sparkles, MessageSquare, X, Send, Trash2, ArrowUpDown, Loader2, Info } from "lucide-react";
@@ -29,7 +29,8 @@ export function AIChatbot({
   const { t, language } = useLanguage();
   const [isOpen, setIsOpen] = useState(false);
   const [selectedModel, setSelectedModel] = useState<string>(() => {
-    return localStorage.getItem("sm_preferred_ai_model") || "gemini";
+    const saved = localStorage.getItem("sm_preferred_ai_model");
+    return saved === "gemini-concise" ? "gemini-concise" : "gemini";
   });
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [inputMsg, setInputMsg] = useState("");
@@ -144,7 +145,7 @@ export function AIChatbot({
         setLoading(true);
         await onSaveEmail({
           ...reply.payload,
-          priority: false,
+          priority: PriorityType.MEDIUM,
           createdAt: new Date().toISOString()
         });
         await refreshAll();
@@ -209,7 +210,7 @@ export function AIChatbot({
               <div>
                 <h3 className="text-sm font-sans font-extrabold select-none">{t("aiChatTitle")}</h3>
                 <span className="text-[10px] font-semibold text-indigo-200 flex items-center gap-1 select-none">
-                  Model: {selectedModel === "groq" ? "Groq Llama 3" : selectedModel === "openai" ? "OpenAI ChatGPT-4o" : selectedModel === "chatgpt" ? "ChatGPT Classic" : "Gemini 3.5"}
+                  Model: {selectedModel === "gemini-concise" ? "Gemini 2.5 Flash Concise" : "Gemini 2.5 Flash"}
                 </span>
               </div>
             </div>
@@ -247,10 +248,8 @@ export function AIChatbot({
               }}
               className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 text-[10px] font-sans font-bold rounded-lg px-2 py-1 text-gray-800 dark:text-gray-200 focus:outline-none cursor-pointer focus:ring-1 focus:ring-indigo-500"
             >
-              <option value="gemini">♊ {language === "ar" ? "جوجل Gemini 3.5" : "Gemini 3.5 (Google)"}</option>
-              <option value="groq">⚡ {language === "ar" ? "منصة Groq Llama" : "Groq Llama 3"}</option>
-              <option value="openai">🤖 {language === "ar" ? "واجهة OpenAI" : "OpenAI Platform"}</option>
-              <option value="chatgpt">💬 {language === "ar" ? "مساعد ChatGPT" : "ChatGPT Classic"}</option>
+              <option value="gemini">{language === "ar" ? "Gemini 2.5 Flash (تحليل مفصل)" : "Gemini 2.5 Flash (Standard)"}</option>
+              <option value="gemini-concise">{language === "ar" ? "Gemini 2.5 Flash (إجابات مختصرة)" : "Gemini 2.5 Flash (Concise)"}</option>
             </select>
           </div>
 
@@ -295,13 +294,8 @@ export function AIChatbot({
                 </div>
                 <span className="text-[10px] text-gray-400 font-sans italic">
                   {language === "ar"
-                    ? selectedModel === "groq" ? "جاري الاستعلام السريع عبر Groq..." :
-                      selectedModel === "openai" ? "جاري الاتصال بـ OpenAI..." :
-                      selectedModel === "chatgpt" ? "جاري استشارة ChatGPT..." : "جاري التفكير والتنقيب عبر Gemini..."
-                    : selectedModel === "groq" ? "Querying Groq Engine..." :
-                      selectedModel === "openai" ? "Consulting OpenAI APIs..." :
-                      selectedModel === "chatgpt" ? "Warming up ChatGPT..." : "Consulting Gemini Core..."
-                  }
+                    ? "جاري التفكير والتنقيب عبر Gemini 2.5 Flash..."
+                    : "Thinking via Gemini 2.5 Flash..."}
                 </span>
               </div>
             )}

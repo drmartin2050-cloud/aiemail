@@ -104,8 +104,9 @@ export function PromptsManager({
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedProvider, setSelectedProvider] = useState("all");
   
-  // Notification states
+  // Notification & confirm states
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
   const triggerToast = (msg: string) => {
@@ -170,14 +171,13 @@ export function PromptsManager({
     }
   };
 
-  const handleDeleteClick = async (id: string) => {
-    if (window.confirm(isAr ? "هل أنت متأكد من حذف هذا البرومبت؟" : "Are you sure you want to delete this prompt?")) {
-      try {
-        await onDeletePrompt(id);
-        triggerToast(isAr ? "تم حذف البرومبت." : "Prompt deleted successfully.");
-      } catch (err) {
-        triggerToast(isAr ? "خطأ أثناء الحذف." : "Error deleting prompt.");
-      }
+  const handleDeleteConfirm = async (id: string) => {
+    try {
+      await onDeletePrompt(id);
+      setConfirmDeleteId(null);
+      triggerToast(isAr ? "تم حذف البرومبت." : "Prompt deleted successfully.");
+    } catch (err) {
+      triggerToast(isAr ? "خطأ أثناء الحذف." : "Error deleting prompt.");
     }
   };
 
@@ -594,7 +594,7 @@ export function PromptsManager({
                     </div>
 
                     {/* Quick Access Actions */}
-                    <div className="flex gap-1 shrink-0">
+                    <div className="flex gap-1 shrink-0 items-center">
                       <button
                         onClick={() => handleEditClick(p)}
                         className="p-2 rounded-xl text-gray-400 hover:text-indigo-600 dark:text-gray-500 dark:hover:text-indigo-400 hover:bg-gray-50 dark:hover:bg-gray-850 transition cursor-pointer"
@@ -603,13 +603,34 @@ export function PromptsManager({
                         <Edit3 className="h-4 w-4" />
                       </button>
 
-                      <button
-                        onClick={() => handleDeleteClick(p.id)}
-                        className="p-2 rounded-xl text-gray-400 hover:text-red-500 dark:text-gray-500 dark:hover:text-red-400 hover:bg-gray-50 dark:hover:bg-gray-850 transition cursor-pointer"
-                        title={isAr ? "حذف نهائياً" : "Remove template"}
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </button>
+                      {confirmDeleteId === p.id ? (
+                        <div className="flex items-center gap-1 bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-900/50 rounded-xl px-1.5 py-1">
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteConfirm(p.id)}
+                            className="p-1 text-rose-600 hover:text-rose-700 font-bold text-[10px] cursor-pointer"
+                            title={isAr ? "تأكيد الحذف" : "Confirm delete"}
+                          >
+                            <Check className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteId(null)}
+                            className="p-1 text-gray-500 hover:text-gray-700 text-[10px] cursor-pointer"
+                            title={isAr ? "إلغاء" : "Cancel"}
+                          >
+                            <X className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          onClick={() => setConfirmDeleteId(p.id)}
+                          className="p-2 rounded-xl text-gray-400 hover:text-red-500 dark:text-gray-500 dark:hover:text-red-400 hover:bg-gray-50 dark:hover:bg-gray-850 transition cursor-pointer"
+                          title={isAr ? "حذف نهائياً" : "Remove template"}
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      )}
                     </div>
                   </div>
 

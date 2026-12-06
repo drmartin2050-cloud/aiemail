@@ -23,7 +23,25 @@ interface DatabaseBackup {
   trashEmails: any[];
 }
 
-export function AutomatedBackupPrompt() {
+interface AutomatedBackupPromptProps {
+  bookmarks?: any[];
+  emails?: any[];
+  folders?: any[];
+  tags?: any[];
+  prompts?: any[];
+  trashBookmarks?: any[];
+  trashEmails?: any[];
+}
+
+export function AutomatedBackupPrompt({
+  bookmarks,
+  emails,
+  folders,
+  tags,
+  prompts,
+  trashBookmarks,
+  trashEmails
+}: AutomatedBackupPromptProps) {
   const { language } = useLanguage();
   const isAr = language === "ar";
 
@@ -39,17 +57,24 @@ export function AutomatedBackupPrompt() {
 
   const [lastBackupTime, setLastBackupTime] = useState<string | null>(null);
 
-  // 1. Core trigger checker (Ticks every 15 seconds to remind or prompts instantly on mount if 24hr due)
+  const readLocal = (key: string) => {
+    try {
+      const val = JSON.parse(localStorage.getItem(key) || "[]");
+      return Array.isArray(val) ? val : [];
+    } catch {
+      return [];
+    }
+  };
+
+  // 1. Core trigger checker
   useEffect(() => {
     const checkBackupSchedule = () => {
-      // Gather metadata list counts dynamically
-      let bCount = 0, eCount = 0, fCount = 0, tCount = 0, pCount = 0, ssoCount = 0;
-      try { bCount = JSON.parse(localStorage.getItem("sm_bookmarks") || "[]").length; } catch (e) {}
-      try { eCount = JSON.parse(localStorage.getItem("sm_emails") || "[]").length; } catch (e) {}
-      try { fCount = JSON.parse(localStorage.getItem("sm_folders") || "[]").length; } catch (e) {}
-      try { tCount = JSON.parse(localStorage.getItem("sm_tags") || "[]").length; } catch (e) {}
-      try { pCount = JSON.parse(localStorage.getItem("sm_ai_prompts") || "[]").length; } catch (e) {}
-      try { ssoCount = JSON.parse(localStorage.getItem("sm_sso_emails_list") || "[]").length; } catch (e) {}
+      const bCount = bookmarks ? bookmarks.length : readLocal("sm_bookmarks").length;
+      const eCount = emails ? emails.length : readLocal("sm_emails").length;
+      const fCount = folders ? folders.length : readLocal("sm_folders").length;
+      const tCount = tags ? tags.length : readLocal("sm_tags").length;
+      const pCount = prompts ? prompts.length : readLocal("sm_ai_prompts").length;
+      const ssoCount = readLocal("sm_sso_emails_list").length;
 
       setStats({
         bookmarksCount: bCount,
@@ -64,10 +89,9 @@ export function AutomatedBackupPrompt() {
       setLastBackupTime(lastPromptSaved ? new Date(parseInt(lastPromptSaved)).toLocaleString() : null);
 
       const currentTime = Date.now();
-      const interval24Hours = 24 * 60 * 60 * 1000; // 86400000 ms
+      const interval24Hours = 24 * 60 * 60 * 1000;
 
       if (!lastPromptSaved) {
-        // Record initial timestamp, prompt on next cycle or set to now so it starts clean
         localStorage.setItem("sm_last_backup_prompt_timestamp", currentTime.toString());
       } else {
         const timeElapsed = currentTime - parseInt(lastPromptSaved);
@@ -78,21 +102,21 @@ export function AutomatedBackupPrompt() {
     };
 
     checkBackupSchedule();
-    const interval = setInterval(checkBackupSchedule, 60000); // Check once per minute
+    const interval = setInterval(checkBackupSchedule, 60000);
     return () => clearInterval(interval);
-  }, []);
+  }, [bookmarks, emails, folders, tags, prompts]);
 
   // 2. Download compiler trigger
   const triggerDownloadAction = () => {
     try {
-      const bData = JSON.parse(localStorage.getItem("sm_bookmarks") || "[]");
-      const eData = JSON.parse(localStorage.getItem("sm_emails") || "[]");
-      const fData = JSON.parse(localStorage.getItem("sm_folders") || "[]");
-      const tData = JSON.parse(localStorage.getItem("sm_tags") || "[]");
-      const pData = JSON.parse(localStorage.getItem("sm_ai_prompts") || "[]");
-      const ssoData = JSON.parse(localStorage.getItem("sm_sso_emails_list") || "[]");
-      const tbData = JSON.parse(localStorage.getItem("sm_trash_bookmarks") || "[]");
-      const teData = JSON.parse(localStorage.getItem("sm_trash_emails") || "[]");
+      const bData = bookmarks ?? readLocal("sm_bookmarks");
+      const eData = emails ?? readLocal("sm_emails");
+      const fData = folders ?? readLocal("sm_folders");
+      const tData = tags ?? readLocal("sm_tags");
+      const pData = prompts ?? readLocal("sm_ai_prompts");
+      const ssoData = readLocal("sm_sso_emails_list");
+      const tbData = trashBookmarks ?? readLocal("sm_trash_bookmarks");
+      const teData = trashEmails ?? readLocal("sm_trash_emails");
 
       const compiledPayload: DatabaseBackup = {
         exportDate: new Date().toISOString(),
@@ -115,8 +139,8 @@ export function AutomatedBackupPrompt() {
       virtualLink.href = localUrl;
       virtualLink.download = `smart_manager_database_full_backup_${new Date().toISOString().slice(0,10)}.json`;
       virtualLink.click();
+      URL.revokeObjectURL(localUrl);
 
-      // Reset the 24 hour scheduler
       localStorage.setItem("sm_last_backup_prompt_timestamp", Date.now().toString());
       setIsOpen(false);
     } catch (e) {

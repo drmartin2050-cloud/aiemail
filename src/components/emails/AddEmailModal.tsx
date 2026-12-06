@@ -30,7 +30,7 @@ export function AddEmailModal({ isOpen, onClose, onSave, editingContact, folders
   const [folderId, setFolderId] = useState("");
 
   const [checkingEmail, setCheckingEmail] = useState(false);
-  const [validationResult, setValidationResult] = useState<{ checked: boolean; valid: boolean; isDisposable: boolean; domain: string } | null>(null);
+  const [validationResult, setValidationResult] = useState<{ checked: boolean; valid: boolean; hasMx?: boolean; isDisposable: boolean; domain: string } | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
 
@@ -68,7 +68,7 @@ export function AddEmailModal({ isOpen, onClose, onSave, editingContact, folders
 
   if (!isOpen) return null;
 
-  // On demand verification trigger
+  // On demand real DNS/MX verification trigger
   const handleVerifyEmail = async () => {
     if (!email.trim() || !email.includes("@")) {
       setErrorMsg(language === "ar" ? "يرجى كتابة عنوان بريد إلكتروني صحيح للتحقق منه" : "Please input a valid email to verify");
@@ -82,14 +82,18 @@ export function AddEmailModal({ isOpen, onClose, onSave, editingContact, folders
       setValidationResult({
         checked: true,
         valid: results.valid,
+        hasMx: results.hasMx,
         isDisposable: results.isDisposable,
         domain: results.domain
       });
       if (results.company && !company) {
         setCompany(results.company);
       }
+      if (results.nameHeuristic && !name) {
+        setName(results.nameHeuristic);
+      }
     } catch (err: any) {
-      setErrorMsg(t("aiError"));
+      setErrorMsg(err?.message || t("aiError"));
     } finally {
       setCheckingEmail(false);
     }
@@ -108,10 +112,9 @@ export function AddEmailModal({ isOpen, onClose, onSave, editingContact, folders
     try {
       let finalVerified = false;
       let finalDisposable = false;
-      let finalDomain = email.trim().split("@")[1]?.toLowerCase() || "example.com";
+      let finalDomain = email.trim().split("@")[1]?.toLowerCase() || "";
       let finalCompany = company;
 
-      // Automatically verify email if they didn't check it or if the email address input was customized
       if (!validationResult || !validationResult.checked || email.trim().toLowerCase() !== (editingContact?.email || "").toLowerCase().trim()) {
         try {
           const results = await AIService.verifyEmail(email.trim());
@@ -121,13 +124,11 @@ export function AddEmailModal({ isOpen, onClose, onSave, editingContact, folders
           if (results.company && !company) {
             finalCompany = results.company;
           }
-        } catch (err) {
-          // Robust heuristic fallback on connection drops
+        } catch {
           const splits = email.trim().split("@");
-          const domainVal = splits[1]?.toLowerCase() || "example.com";
-          finalDisposable = domainVal === "yopmail.com" || domainVal === "mailinator.com" || domainVal.includes("temp");
-          finalVerified = !finalDisposable && email.includes("@") && email.includes(".");
-          finalDomain = domainVal;
+          finalDomain = splits[1]?.toLowerCase() || "";
+          finalDisposable = false;
+          finalVerified = false;
         }
       } else {
         finalVerified = validationResult.valid;
@@ -222,13 +223,24 @@ export function AddEmailModal({ isOpen, onClose, onSave, editingContact, folders
               <div className="flex items-center gap-2">
                 {validationResult.valid && !validationResult.isDisposable ? (
                   <>
-                    <CheckCircle2 className="h-4.5 w-4.5 text-emerald-500" />
-                    <span>عنوان بريد معتمد وصالح: <span className="font-mono text-[10px]">{validationResult.domain}</span></span>
+                    <CheckCircle2 className="h-4.5 w-4.5 text-emerald-500 shrink-0" />
+                    <span>
+                      {language === "ar"
+                        ? `عنوان صالح ومؤكد عبر DNS MX: `
+                        : `Verified via DNS MX: `}
+                      <span className="font-mono text-[10px]">{validationResult.domain}</span>
+                    </span>
                   </>
                 ) : (
                   <>
-                    <AlertTriangle className="h-4.5 w-4.5 text-rose-500 animate-bounce" />
-                    <span>بريد مؤقت أو غير صالح! ينصح بتجنبه حفظاً للسلامة</span>
+                    <AlertTriangle className="h-4.5 w-4.5 text-rose-500 shrink-0" />
+                    <span>
+                      {validationResult.isDisposable
+                        ? (language === "ar" ? "نطاق بريد مؤقت (Disposable)!" : "Disposable temporary domain detected!")
+                        : validationResult.hasMx === false
+                        ? (language === "ar" ? "النطاق لا يمتلك سجلات MX لاستقبال البريد." : "Domain has no valid DNS MX records.")
+                        : (language === "ar" ? "بريد غير صالح أو لم يتم التحقق منه." : "Invalid or unverified email address.")}
+                    </span>
                   </>
                 )}
               </div>
@@ -351,7 +363,7 @@ export function AddEmailModal({ isOpen, onClose, onSave, editingContact, folders
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
               placeholder="اكتب ملاحظات هامة عن اتصالك..."
-              rows={2.5}
+              rows={3}
               className="w-full px-4 py-2.5 rounded-xl border border-gray-200 dark:border-gray-800 bg-gray-50 dark:bg-gray-850/30 text-sm text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500/30 text-right"
             />
           </div>

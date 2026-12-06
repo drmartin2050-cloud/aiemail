@@ -16,7 +16,7 @@ body {
   font-family: var(--font-sans);
 }
 
-/* Custom gorgeous scrollbar */
+/* Custom scrollbar */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
@@ -32,7 +32,30 @@ body {
   background: rgba(156, 163, 175, 0.5);
 }
 
-/* RTL Specific fixes if any */
+/* RTL Specific fixes */
 [dir="rtl"] {
   letter-spacing: normal;
+}
+
+@media print {
+  body.printing-qr * {
+    visibility: hidden;
+  }
+  body.printing-qr .qr-print-label,
+  body.printing-qr .qr-print-label * {
+    visibility: visible;
+  }
+  body.printing-qr .qr-print-label {
+    position: fixed;
+    left: 50%;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    background: #ffffff !important;
+    padding: 24px !important;
+    border-radius: 16px !important;
+    box-shadow: none !important;
+  }
+  body.printing-qr .qr-print-hide {
+    display: none !important;
+  }
 }

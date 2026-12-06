@@ -8,34 +8,53 @@ import { useLanguage } from "../contexts/LanguageContext";
 import { Download, Upload, AlertTriangle, Trash2, FileJson, CheckCircle2, FileText, Info } from "lucide-react";
 
 interface SettingsProps {
+  bookmarks?: any[];
+  emails?: any[];
+  folders?: any[];
+  tags?: any[];
+  prompts?: any[];
   onImportBookmarksHTML: (htmlText: string) => Promise<number>;
   onImportJSON: (jsonText: string) => Promise<boolean>;
   onRefresh: () => Promise<void>;
 }
 
-export function Settings({ onImportBookmarksHTML, onImportJSON, onRefresh }: SettingsProps) {
+export function Settings({
+  bookmarks,
+  emails,
+  folders,
+  tags,
+  prompts,
+  onImportBookmarksHTML,
+  onImportJSON,
+  onRefresh
+}: SettingsProps) {
   const { t, language } = useLanguage();
   const [successMsg, setSuccessMsg] = useState("");
   const [errorMsg, setErrorMsg] = useState("");
   const [dragActive, setDragActive] = useState(false);
+  const [confirmWipe, setConfirmWipe] = useState(false);
 
   // C.3 SINGLE CLICK EXPORT PACKER (JSON)
   const handleExportJSON = () => {
     setSuccessMsg("");
     setErrorMsg("");
     try {
-      const bData = localStorage.getItem("sm_bookmarks") || "[]";
-      const eData = localStorage.getItem("sm_emails") || "[]";
-      const fData = localStorage.getItem("sm_folders") || "[]";
-      const tData = localStorage.getItem("sm_tags") || "[]";
-      
+      const readLocal = (k: string) => {
+        try {
+          return JSON.parse(localStorage.getItem(k) || "[]");
+        } catch {
+          return [];
+        }
+      };
+
       const payload = {
         version: "16.5.5",
         exportedAt: new Date().toISOString(),
-        bookmarks: JSON.parse(bData),
-        emails: JSON.parse(eData),
-        folders: JSON.parse(fData),
-        tags: JSON.parse(tData)
+        bookmarks: bookmarks ?? readLocal("sm_bookmarks"),
+        emails: emails ?? readLocal("sm_emails"),
+        folders: folders ?? readLocal("sm_folders"),
+        tags: tags ?? readLocal("sm_tags"),
+        prompts: prompts ?? readLocal("sm_ai_prompts")
       };
 
       const stringifiedBlob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
@@ -45,6 +64,7 @@ export function Settings({ onImportBookmarksHTML, onImportJSON, onRefresh }: Set
       document.body.appendChild(dlLink);
       dlLink.click();
       document.body.removeChild(dlLink);
+      URL.revokeObjectURL(dlLink.href);
       
       setSuccessMsg(language === "ar" ? "تم تصدير نسخة العمل الشاملة بنجاح كملف JSON!" : "Exported complete workspace package to JSON successfully!");
     } catch (err: any) {
@@ -98,13 +118,10 @@ export function Settings({ onImportBookmarksHTML, onImportJSON, onRefresh }: Set
     fileReader.readAsText(file);
   };
 
-  // Empty standard databases
-  const handleWipeDatabase = () => {
-    const confirmWipe = window.confirm(language === "ar" ? "تحذير: هل أنت متأكد تماماً من تهيئة ومسح التخزين بالكامل؟" : "Warning: Are you absolutely sure you want to purge all tables?");
-    if (confirmWipe) {
-      localStorage.clear();
-      window.location.reload();
-    }
+  // Empty standard databases with inline confirmation
+  const handleConfirmWipeDatabase = () => {
+    localStorage.clear();
+    window.location.reload();
   };
 
   const handleDrag = (e: React.DragEvent) => {
@@ -278,13 +295,34 @@ export function Settings({ onImportBookmarksHTML, onImportJSON, onRefresh }: Set
               ? "سيؤدي هذا الإجراء التطهيري إلى إفراغ ومسح كافة الروابط والوسوم والمجلدات وجهات الاتصال المحفوظة من ذاكرة التخزين المحلية للمتصفح نهائياً."
               : "Completely wipes client-side storage databases. This action is critical and cannot be undone once executed."}
           </p>
-          <button
-            id="btn_wipe_all_database_tables"
-            onClick={handleWipeDatabase}
-            className="px-5 py-2.5 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-semibold transition cursor-pointer"
-          >
-            {language === "ar" ? "تهيئة وتصفير قاعدة التخزين بالكامل" : "Purge Storage Cluster"}
-          </button>
+          {confirmWipe ? (
+            <div className="flex flex-wrap items-center gap-3">
+              <button
+                id="btn_confirm_wipe_database"
+                type="button"
+                onClick={handleConfirmWipeDatabase}
+                className="px-5 py-2.5 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-semibold transition cursor-pointer"
+              >
+                {language === "ar" ? "تأكيد المسح النهائي" : "Confirm Final Purge"}
+              </button>
+              <button
+                type="button"
+                onClick={() => setConfirmWipe(false)}
+                className="px-4 py-2.5 bg-gray-100 dark:bg-gray-800 text-gray-700 dark:text-gray-300 rounded-xl text-xs font-semibold transition cursor-pointer"
+              >
+                {language === "ar" ? "إلغاء" : "Cancel"}
+              </button>
+            </div>
+          ) : (
+            <button
+              id="btn_wipe_all_database_tables"
+              type="button"
+              onClick={() => setConfirmWipe(true)}
+              className="px-5 py-2.5 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-semibold transition cursor-pointer"
+            >
+              {language === "ar" ? "تهيئة وتصفير قاعدة التخزين بالكامل" : "Purge Storage Cluster"}
+            </button>
+          )}
         </div>
 
       </div>

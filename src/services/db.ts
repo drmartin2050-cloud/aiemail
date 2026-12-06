@@ -217,9 +217,9 @@ export class LocalDB {
       const data = localStorage.getItem("sm_tags");
       if (!data) {
         const seedT: Tag[] = [
-          { id: "tag-1", userId: "default-user", name: "ai", color: "bg-indigo-500 text-white" },
-          { id: "tag-2", userId: "default-user", name: "vip", color: "bg-rose-500 text-white" },
-          { id: "tag-3", userId: "default-user", name: "learning", color: "bg-emerald-500 text-white" }
+          { id: "tag-1", userId: "default-user", name: "ai", color: "#6366f1" },
+          { id: "tag-2", userId: "default-user", name: "vip", color: "#f43f5e" },
+          { id: "tag-3", userId: "default-user", name: "learning", color: "#10b981" }
         ];
         localStorage.setItem("sm_tags", JSON.stringify(seedT));
         resolve(seedT);
