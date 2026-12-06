@@ -3,9 +3,9 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { useState, useEffect, useCallback } from "react";
-import { Bookmark, EmailContact, Folder, Tag, CategoryType, PriorityType, AIPrompt } from "../types";
-import { LocalDB } from "../services/db";
+import { useState, useEffect, useCallback, useRef } from "react";
+import { Bookmark, EmailContact, Folder, Tag, CategoryType, PriorityType, AIPrompt, ApiToken } from "../types";
+import { LocalDB, syncActiveGroqTokenCache } from "../services/db";
 import { useFirebase } from "../contexts/FirebaseContext";
 import {
   collection,
@@ -34,9 +34,11 @@ export function useWorkspace() {
   const [folders, setFolders] = useState<Folder[]>([]);
   const [tags, setTags] = useState<Tag[]>([]);
   const [prompts, setPrompts] = useState<AIPrompt[]>([]);
+  const [tokens, setTokens] = useState<ApiToken[]>([]);
   const [trashBookmarks, setTrashBookmarks] = useState<Bookmark[]>([]);
   const [trashEmails, setTrashEmails] = useState<EmailContact[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
+  const scrubbedLegacyIdsRef = useRef<Set<string>>(new Set());
 
   const refreshTrashOnly = useCallback(async () => {
     const trash = await LocalDB.getTrash();
@@ -46,12 +48,13 @@ export function useWorkspace() {
 
   const refreshLocalOnly = useCallback(async () => {
     try {
-      const [allB, allE, allF, allT, allP, trash] = await Promise.all([
+      const [allB, allE, allF, allT, allP, allTok, trash] = await Promise.all([
         LocalDB.getBookmarks(),
         LocalDB.getEmails(),
         LocalDB.getFolders(),
         LocalDB.getTags(),
         LocalDB.getPrompts(),
+        LocalDB.getTokens(),
         LocalDB.getTrash()
       ]);
 
@@ -60,6 +63,8 @@ export function useWorkspace() {
       setFolders(allF);
       setTags(allT);
       setPrompts(allP);
+      setTokens(allTok);
+      syncActiveGroqTokenCache(allTok);
       setTrashBookmarks(trash.bookmarks);
       setTrashEmails(trash.emails);
     } catch (err) {
@@ -83,7 +88,20 @@ export function useWorkspace() {
       collection(db, "users", uid, "bookmarks"),
       (snapshot) => {
         const list: Bookmark[] = [];
-        snapshot.forEach((docSnap) => list.push(docSnap.data() as Bookmark));
+        snapshot.forEach((docSnap) => {
+          const item = docSnap.data() as Bookmark;
+          const docId = docSnap.id;
+          if (item?.id === "seed-b-3" || item?.url === "https://broken-link-example-dead.local") {
+            if (!scrubbedLegacyIdsRef.current.has(docId)) {
+              scrubbedLegacyIdsRef.current.add(docId);
+              deleteDoc(doc(db, "users", uid, "bookmarks", docId)).catch((err) =>
+                console.warn("Legacy demo broken link cleanup skipped:", err)
+              );
+            }
+            return;
+          }
+          list.push(item);
+        });
         setBookmarks(list);
       },
       (error) => handleFirestoreError(error, OperationType.LIST, `users/${uid}/bookmarks`)
@@ -129,6 +147,18 @@ export function useWorkspace() {
       (error) => handleFirestoreError(error, OperationType.LIST, `users/${uid}/prompts`)
     );
 
+    const unsubTokens = onSnapshot(
+      collection(db, "users", uid, "tokens"),
+      (snapshot) => {
+        const list: ApiToken[] = [];
+        snapshot.forEach((docSnap) => list.push(docSnap.data() as ApiToken));
+        list.sort((a, b) => (b.updatedAt || "").localeCompare(a.updatedAt || ""));
+        setTokens(list);
+        syncActiveGroqTokenCache(list);
+      },
+      (error) => handleFirestoreError(error, OperationType.LIST, `users/${uid}/tokens`)
+    );
+
     refreshTrashOnly().finally(() => setLoading(false));
 
     return () => {
@@ -137,6 +167,7 @@ export function useWorkspace() {
       unsubFolders();
       unsubTags();
       unsubPrompts();
+      unsubTokens();
     };
   }, [user, refreshLocalOnly, refreshTrashOnly]);
 
@@ -151,12 +182,13 @@ export function useWorkspace() {
           return;
         }
 
-        const [localB, localE, localF, localT, localP] = await Promise.all([
+        const [localB, localE, localF, localT, localP, localTok] = await Promise.all([
           LocalDB.getBookmarks(),
           LocalDB.getEmails(),
           LocalDB.getFolders(),
           LocalDB.getTags(),
-          LocalDB.getPrompts()
+          LocalDB.getPrompts(),
+          LocalDB.getTokens()
         ]);
 
         for (const f of localF) {
@@ -182,6 +214,11 @@ export function useWorkspace() {
         for (const p of localP) {
           const pId = p.id.startsWith("seed-") ? "p-" + Math.random().toString(36).substring(2, 9) : p.id;
           await setDoc(doc(db, "users", user.uid, "prompts", pId), stripUndefined({ ...p, id: pId }));
+        }
+
+        for (const tok of localTok) {
+          const tokId = tok.id.startsWith("tok-") ? tok.id : "tok-" + Math.random().toString(36).substring(2, 10);
+          await setDoc(doc(db, "users", user.uid, "tokens", tokId), stripUndefined({ ...tok, id: tokId, userId: user.uid }));
         }
 
         localStorage.setItem(migrationKey, "true");
@@ -241,18 +278,20 @@ export function useWorkspace() {
   );
 
   const deleteBookmark = useCallback(
-    async (id: string) => {
-      const target = bookmarks.find((x) => x.id === id);
-      if (target) {
-        const trash = JSON.parse(localStorage.getItem("sm_trash_bookmarks") || "[]");
-        trash.push(target);
-        localStorage.setItem("sm_trash_bookmarks", JSON.stringify(trash));
-      }
-
+    async (id: string, permanent: boolean = false) => {
       if (!user) {
-        await LocalDB.deleteBookmark(id);
+        await LocalDB.deleteBookmark(id, permanent);
         await refreshLocalOnly();
         return;
+      }
+
+      const target = bookmarks.find((x) => x.id === id);
+      if (target && !permanent) {
+        const trash: Bookmark[] = JSON.parse(localStorage.getItem("sm_trash_bookmarks") || "[]");
+        if (!trash.some((x) => x.id === target.id)) {
+          trash.push(target);
+          localStorage.setItem("sm_trash_bookmarks", JSON.stringify(trash));
+        }
       }
 
       const uid = user.uid;
@@ -263,6 +302,52 @@ export function useWorkspace() {
       } catch (error) {
         handleFirestoreError(error, OperationType.DELETE, path);
       }
+    },
+    [user, bookmarks, refreshLocalOnly, refreshTrashOnly]
+  );
+
+  const deleteBrokenBookmarks = useCallback(
+    async (ids?: string[], permanent: boolean = false): Promise<number> => {
+      const targetList =
+        ids && ids.length > 0
+          ? bookmarks.filter((b) => ids.includes(b.id))
+          : bookmarks.filter((b) => Boolean(b.isBroken));
+
+      if (targetList.length === 0) return 0;
+
+      const targetIds = targetList.map((b) => b.id);
+
+      if (!user) {
+        const removedCount = await LocalDB.deleteBookmarksBatch(targetIds, permanent);
+        await refreshLocalOnly();
+        return removedCount;
+      }
+
+      if (!permanent) {
+        const trash: Bookmark[] = JSON.parse(localStorage.getItem("sm_trash_bookmarks") || "[]");
+        const trashIds = new Set(trash.map((x) => x.id));
+        for (const bm of targetList) {
+          if (!trashIds.has(bm.id)) {
+            trash.push(bm);
+            trashIds.add(bm.id);
+          }
+        }
+        localStorage.setItem("sm_trash_bookmarks", JSON.stringify(trash));
+      }
+
+      const uid = user.uid;
+      let deletedCount = 0;
+      for (const bm of targetList) {
+        const path = `users/${uid}/bookmarks/${bm.id}`;
+        try {
+          await deleteDoc(doc(db, "users", uid, "bookmarks", bm.id));
+          deletedCount++;
+        } catch (error) {
+          handleFirestoreError(error, OperationType.DELETE, path);
+        }
+      }
+      await refreshTrashOnly();
+      return deletedCount;
     },
     [user, bookmarks, refreshLocalOnly, refreshTrashOnly]
   );
@@ -395,6 +480,42 @@ export function useWorkspace() {
     [user, refreshLocalOnly]
   );
 
+  const deleteFolder = useCallback(
+    async (id: string) => {
+      if (!user) {
+        await LocalDB.deleteFolder(id);
+        await refreshLocalOnly();
+        return;
+      }
+      const uid = user.uid;
+      const path = `users/${uid}/folders/${id}`;
+      try {
+        await deleteDoc(doc(db, "users", uid, "folders", id));
+      } catch (error) {
+        handleFirestoreError(error, OperationType.DELETE, path);
+      }
+    },
+    [user, refreshLocalOnly]
+  );
+
+  const deleteTag = useCallback(
+    async (id: string) => {
+      if (!user) {
+        await LocalDB.deleteTag(id);
+        await refreshLocalOnly();
+        return;
+      }
+      const uid = user.uid;
+      const path = `users/${uid}/tags/${id}`;
+      try {
+        await deleteDoc(doc(db, "users", uid, "tags", id));
+      } catch (error) {
+        handleFirestoreError(error, OperationType.DELETE, path);
+      }
+    },
+    [user, refreshLocalOnly]
+  );
+
   const restoreBookmark = useCallback(
     async (id: string) => {
       const trash: Bookmark[] = JSON.parse(localStorage.getItem("sm_trash_bookmarks") || "[]");
@@ -481,25 +602,35 @@ export function useWorkspace() {
   );
 
   // Real HTTP reachability audit via /api/check-urls (zero Math.random)
+  const probeBookmarksReachability = useCallback(async () => {
+    const allResults: Record<string, { reachable: boolean; status: number | null; error?: string }> = {};
+    if (bookmarks.length === 0) return allResults;
+
+    const uniqueUrls = Array.from(new Set(bookmarks.map((b) => b.url).filter(Boolean)));
+    for (let i = 0; i < uniqueUrls.length; i += 50) {
+      const chunk = uniqueUrls.slice(i, i + 50);
+      const res = await trackedFetch(
+        "/api/check-urls",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ urls: chunk })
+        },
+        "audit"
+      );
+      if (!res.ok) {
+        throw new Error(`URL audit failed with HTTP ${res.status}`);
+      }
+      const data = await res.json();
+      Object.assign(allResults, data.results || {});
+    }
+    return allResults;
+  }, [bookmarks]);
+
   const auditAllSavedWebsites = useCallback(async (): Promise<number> => {
     if (bookmarks.length === 0) return 0;
 
-    const res = await trackedFetch(
-      "/api/check-urls",
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ urls: bookmarks.map((b) => b.url) })
-      },
-      "audit"
-    );
-
-    if (!res.ok) {
-      throw new Error(`URL audit failed with HTTP ${res.status}`);
-    }
-
-    const data = await res.json();
-    const results: Record<string, { reachable: boolean; status: number | null; error?: string }> = data.results || {};
+    const results = await probeBookmarksReachability();
 
     let brokenDiscovered = 0;
     for (const bm of bookmarks) {
@@ -515,7 +646,24 @@ export function useWorkspace() {
     }
 
     return brokenDiscovered;
-  }, [bookmarks, saveBookmark]);
+  }, [bookmarks, probeBookmarksReachability, saveBookmark]);
+
+  const scanAndDeleteBrokenBookmarks = useCallback(
+    async (permanent: boolean = false): Promise<{ scanned: number; deleted: number }> => {
+      if (bookmarks.length === 0) return { scanned: 0, deleted: 0 };
+      const results = await probeBookmarksReachability();
+      const brokenIds = bookmarks
+        .filter((bm) => {
+          const check = results[bm.url];
+          return check ? !check.reachable : Boolean(bm.isBroken);
+        })
+        .map((bm) => bm.id);
+
+      const deleted = brokenIds.length > 0 ? await deleteBrokenBookmarks(brokenIds, permanent) : 0;
+      return { scanned: bookmarks.length, deleted };
+    },
+    [bookmarks, probeBookmarksReachability, deleteBrokenBookmarks]
+  );
 
   const importBookmarksHTML = useCallback(
     async (htmlText: string): Promise<number> => {
@@ -667,24 +815,103 @@ export function useWorkspace() {
     [user, refreshLocalOnly]
   );
 
+  const saveToken = useCallback(
+    async (t: Omit<ApiToken, "id" | "createdAt" | "updatedAt" | "userId"> & { id?: string; userId?: string; createdAt?: string }) => {
+      if (!user) {
+        const saved = await LocalDB.saveToken({ ...t, userId: "default-user" });
+        await refreshLocalOnly();
+        return saved;
+      }
+
+      const uid = user.uid;
+      const id = t.id || "tok-" + Math.random().toString(36).substring(2, 10);
+      const path = `users/${uid}/tokens/${id}`;
+
+      const rawPayload: ApiToken = {
+        id,
+        userId: uid,
+        name: String(t.name || "").slice(0, 200),
+        provider: t.provider,
+        tokenValue: String(t.tokenValue || "").slice(0, 4096),
+        baseUrl: t.baseUrl ? String(t.baseUrl).slice(0, 2048) : undefined,
+        model: t.model ? String(t.model).slice(0, 256) : undefined,
+        environment: t.environment || "production",
+        notes: t.notes ? String(t.notes).slice(0, 4096) : undefined,
+        isActive: Boolean(t.isActive),
+        favorite: Boolean(t.favorite),
+        lastVerifiedAt: t.lastVerifiedAt || undefined,
+        verifiedStatus: t.verifiedStatus || undefined,
+        verifiedDetail: t.verifiedDetail ? String(t.verifiedDetail).slice(0, 512) : undefined,
+        createdAt: t.createdAt || new Date().toISOString(),
+        updatedAt: new Date().toISOString()
+      };
+      const payload = stripUndefined(rawPayload);
+
+      try {
+        if (payload.provider === "groq" && payload.isActive) {
+          for (const existingTok of tokens) {
+            if (existingTok.provider === "groq" && existingTok.isActive && existingTok.id !== id) {
+              const deactivated = stripUndefined({
+                ...existingTok,
+                isActive: false,
+                updatedAt: new Date().toISOString()
+              });
+              await setDoc(doc(db, "users", uid, "tokens", existingTok.id), deactivated);
+            }
+          }
+        }
+        await setDoc(doc(db, "users", uid, "tokens", id), payload);
+        return payload;
+      } catch (error) {
+        handleFirestoreError(error, OperationType.WRITE, path);
+      }
+    },
+    [user, tokens, refreshLocalOnly]
+  );
+
+  const deleteToken = useCallback(
+    async (id: string) => {
+      if (!user) {
+        await LocalDB.deleteToken(id);
+        await refreshLocalOnly();
+        return;
+      }
+
+      const uid = user.uid;
+      const path = `users/${uid}/tokens/${id}`;
+      try {
+        await deleteDoc(doc(db, "users", uid, "tokens", id));
+      } catch (error) {
+        handleFirestoreError(error, OperationType.DELETE, path);
+      }
+    },
+    [user, refreshLocalOnly]
+  );
+
   return {
     bookmarks,
     emails,
     folders,
     tags,
     prompts,
+    tokens,
     trashBookmarks,
     trashEmails,
     loading,
     refreshAll,
     saveBookmark,
     deleteBookmark,
+    deleteBrokenBookmarks,
     saveEmail,
     deleteEmail,
     saveFolder,
+    deleteFolder,
     saveTag,
+    deleteTag,
     savePrompt,
     deletePrompt,
+    saveToken,
+    deleteToken,
     restoreBookmark,
     restoreEmail,
     purgeBookmarkPermanently,
@@ -693,6 +920,7 @@ export function useWorkspace() {
     registerEmailTouchPoint,
     registerBookmarkVisit,
     auditAllSavedWebsites,
+    scanAndDeleteBrokenBookmarks,
     importBookmarksHTML,
     mergeDuplicates
   };

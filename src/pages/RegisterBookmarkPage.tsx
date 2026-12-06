@@ -319,7 +319,7 @@ export function RegisterBookmarkPage({
                   id: "preview_page",
                   url: url,
                   title: title || (isAr ? "عنوان الرابط المباشر" : "Live Link Title"),
-                  description: description || (isAr ? "سيتم توليد الوصف بمجرد إدخال الرابط بالذكاء الاصطناعي..." : "Description will be parsed via Gemini AI automatically..."),
+                  description: description || (isAr ? "سيتم توليد الوصف بمجرد إدخال الرابط عبر Groq AI..." : "Description will be parsed via Groq AI automatically..."),
                   category: category,
                   tags: tagsInput ? tagsInput.split(",").map(t => t.trim()).filter(Boolean) : [],
                   favorite: favorite,
@@ -408,25 +408,25 @@ export function RegisterBookmarkPage({
                 </div>
               </div>
 
-              {/* Google AI studio */}
+              {/* Groq Cloud AI Console */}
               <div className="p-3 bg-white dark:bg-gray-901 border border-gray-150 dark:border-gray-800 rounded-xl space-y-2">
                 <div className="flex justify-between items-center">
                   <button
-                    onClick={() => handleDirectPresetClick("Google AI Studio Console", "https://aistudio.google.com", CategoryType.TECH)}
+                    onClick={() => handleDirectPresetClick("Groq Cloud API Console", "https://console.groq.com/keys", CategoryType.TECH)}
                     className="p-1 px-2.5 bg-indigo-50 hover:bg-indigo-100 text-[10px] text-indigo-750 font-bold rounded-lg cursor-pointer"
                   >
                     {isAr ? "تسجيل الرابط فوراً 📥" : "Save Link"}
                   </button>
-                  <span className="font-extrabold text-gray-800 dark:text-white">جوجل استوديو للذكاء الاصطناعي 💻</span>
+                  <span className="font-extrabold text-gray-800 dark:text-white">منصة Groq للذكاء الاصطناعي ⚡</span>
                 </div>
                 <p className="text-[10px] text-gray-400 leading-relaxed">
                   {isAr 
-                    ? "بوابتك للحصول على مفاتيح Gemini مجاناً 100%. سجل الرابط للحصول على حسابات المطورين وبداية استخدام النماذج بدون أي تكلفة مالية." 
-                    : "Get free API developer key credentials from the official Google platform with ease."}
+                    ? "بوابتك للحصول على مفاتيح Groq API وتشغيل نماذج GPT-OSS 120B و Qwen 3 المجانية فائقة السرعة، ثم تسجيلها مباشرة في سجل التوكينات بالتطبيق." 
+                    : "Get fast Groq API developer keys for GPT-OSS 120B & Qwen 3 free models and register them in the Tokens Vault."}
                 </p>
                 <div className="pt-1 flex justify-end">
-                  <a href="https://aistudio.google.com" target="_blank" rel="noopener noreferrer" className="text-[10px] text-indigo-600 hover:underline flex items-center gap-1 font-bold">
-                    <span>{isAr ? "انتقال مباشر للخدمة ↗" : "Launch live Google AI ↗"}</span>
+                  <a href="https://console.groq.com/keys" target="_blank" rel="noopener noreferrer" className="text-[10px] text-indigo-600 hover:underline flex items-center gap-1 font-bold">
+                    <span>{isAr ? "انتقال مباشر لـ Groq Console ↗" : "Launch Groq Console ↗"}</span>
                   </a>
                 </div>
               </div>

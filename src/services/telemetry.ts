@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-export type TelemetryCategory = "ai" | "temp-mail" | "audit" | "telemetry" | "system";
+export type TelemetryCategory = "ai" | "temp-mail" | "audit" | "telemetry" | "storage" | "system";
 
 export interface TelemetryLogEntry {
   id: string;
@@ -41,7 +41,7 @@ export interface PingTargetResult {
 
 export interface TelemetryPingResponse {
   ok: boolean;
-  geminiConfigured: boolean;
+  groqConfigured: boolean;
   checkedAt: string;
   targets: PingTargetResult[];
 }
@@ -136,7 +136,16 @@ export async function trackedFetch(
 }
 
 export async function fetchTelemetryPing(): Promise<TelemetryPingResponse> {
-  const res = await trackedFetch("/api/telemetry/ping", { method: "GET" }, "telemetry");
+  const headers: Record<string, string> = {};
+  try {
+    const activeGroq = localStorage.getItem("sm_active_groq_token")?.trim();
+    if (activeGroq) {
+      headers["x-groq-api-key"] = activeGroq;
+    }
+  } catch {
+    // Ignore
+  }
+  const res = await trackedFetch("/api/telemetry/ping", { method: "GET", headers }, "telemetry");
   if (!res.ok) {
     throw new Error(`Telemetry ping failed with HTTP ${res.status}`);
   }
@@ -163,7 +172,8 @@ export async function measureRealStorage(): Promise<StorageBreakdown> {
       key === "sm_emails" ||
       key === "sm_folders" ||
       key === "sm_tags" ||
-      key === "sm_ai_prompts"
+      key === "sm_ai_prompts" ||
+      key === "sm_api_tokens"
     ) {
       databaseBytes += bytes;
     } else if (key.startsWith("sm_temp_mail") || key.startsWith("mail_tm_") || key === "temp_mail_history") {

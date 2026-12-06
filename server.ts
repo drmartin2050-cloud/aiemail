@@ -5,32 +5,285 @@
 
 import express, { Request, Response } from "express";
 import path from "path";
+import crypto from "crypto";
 import dns from "dns/promises";
 import net from "net";
-import { GoogleGenAI } from "@google/genai";
 import { createServer as createViteServer } from "vite";
 import * as dotenv from "dotenv";
+import { createClient } from "@supabase/supabase-js";
 
 dotenv.config();
 
 const app = express();
-app.use(express.json({ limit: "2mb" }));
+app.use(express.json({ limit: "10mb" }));
 
 const PORT = 3000;
 
-// Lazy initialization of Gemini SDK
-let ai: GoogleGenAI | null = null;
-const API_KEY = process.env.GEMINI_API_KEY;
+const GROQ_CHAT_COMPLETIONS_URL = "https://api.groq.com/openai/v1/chat/completions";
+const GROQ_MODELS_URL = "https://api.groq.com/openai/v1/models";
+const DEFAULT_GROQ_MODEL = "openai/gpt-oss-120b";
+const FAST_GROQ_MODEL = "openai/gpt-oss-20b";
+const GROQ_FREE_FALLBACK_MODELS = [
+  "openai/gpt-oss-120b",
+  "openai/gpt-oss-20b",
+  "qwen/qwen3.8-27b",
+  "allam-2-7b"
+];
 
-if (API_KEY && API_KEY !== "MY_GEMINI_API_KEY") {
-  try {
-    ai = new GoogleGenAI({ apiKey: API_KEY });
-    console.log("Gemini SDK initialized successfully with server-side keys.");
-  } catch (err) {
-    console.error("Failed to boot Gemini client:", err);
-  }
+const groqModelsCache = new Map<string, { models: string[]; fetchedAt: number }>();
+
+const rawServerGroqKey = (process.env.GROQ_API_KEY || "").trim();
+const SERVER_GROQ_KEY =
+  rawServerGroqKey && rawServerGroqKey !== "MY_GROQ_API_KEY" ? rawServerGroqKey : "";
+
+if (SERVER_GROQ_KEY) {
+  console.log("Groq AI server configuration loaded.");
 } else {
-  console.warn("GEMINI_API_KEY is not defined or is placeholder.");
+  console.warn("GROQ_API_KEY is not set in environment; user vault Groq tokens (x-groq-api-key) can still be used.");
+}
+
+function resolveGroqKey(req: Request): string {
+  const headerKey = (req.header("x-groq-api-key") || "").trim();
+  if (headerKey && headerKey !== "MY_GROQ_API_KEY") {
+    return headerKey;
+  }
+  return SERVER_GROQ_KEY;
+}
+
+function isNonChatGroqModel(modelId: string): boolean {
+  const lower = modelId.toLowerCase();
+  return (
+    lower.includes("whisper") ||
+    lower.includes("guard") ||
+    lower.includes("safeguard") ||
+    lower.includes("tts") ||
+    lower.includes("playai") ||
+    lower.includes("orpheus") ||
+    lower.includes("llama-3.3-70b-versatile")
+  );
+}
+
+function resolveGroqModel(modelInput?: string, headerModel?: string): string {
+  const raw = String(modelInput || "").trim();
+  const m = raw.toLowerCase();
+  const customHeader = String(headerModel || "").trim();
+
+  if (!m || m === "auto" || m === "groq-70b" || m === "gpt-oss-120b" || m === "groq-120b") {
+    if (customHeader && !isNonChatGroqModel(customHeader)) {
+      return customHeader;
+    }
+    return DEFAULT_GROQ_MODEL;
+  }
+  if (m === "gpt-oss-20b" || m === "groq-20b" || m === "concise" || m === "gemini-concise") {
+    return FAST_GROQ_MODEL;
+  }
+  if (m === "groq-8b" || m === "llama-3.1-8b" || m === "llama-3.1-8b-instant") {
+    return "llama-3.1-8b-instant";
+  }
+  if (m === "llama-4-scout" || m === "meta-llama/llama-4-scout-17b-16e-instruct") {
+    return "meta-llama/llama-4-scout-17b-16e-instruct";
+  }
+  if (m === "qwen3" || m === "qwen/qwen3.8-27b") {
+    return "qwen/qwen3.8-27b";
+  }
+  if (m === "qwen3-32b" || m === "qwen/qwen3-32b") {
+    return "qwen/qwen3-32b";
+  }
+  if (!isNonChatGroqModel(raw)) {
+    return raw;
+  }
+  return DEFAULT_GROQ_MODEL;
+}
+
+async function fetchAvailableGroqChatModels(apiKey: string): Promise<string[]> {
+  const keyHash = crypto.createHash("sha256").update(apiKey).digest("hex").slice(0, 16);
+  const cached = groqModelsCache.get(keyHash);
+  if (cached && Date.now() - cached.fetchedAt < 5 * 60 * 1000) {
+    return cached.models;
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 8000);
+  try {
+    const resp = await fetch(GROQ_MODELS_URL, {
+      method: "GET",
+      signal: controller.signal,
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        Accept: "application/json"
+      }
+    });
+    if (!resp.ok) {
+      return [];
+    }
+    const payload: any = await resp.json().catch(() => ({}));
+    const list: string[] = Array.isArray(payload?.data)
+      ? payload.data
+          .map((item: any) => String(item?.id || "").trim())
+          .filter((id: string) => Boolean(id) && !isNonChatGroqModel(id))
+      : [];
+
+    // Order preferred free working models first, then any remaining chat models returned by Groq
+    const ordered: string[] = [];
+    for (const pref of GROQ_FREE_FALLBACK_MODELS) {
+      if (list.includes(pref)) ordered.push(pref);
+    }
+    for (const id of list) {
+      if (!ordered.includes(id)) ordered.push(id);
+    }
+
+    groqModelsCache.set(keyHash, { models: ordered, fetchedAt: Date.now() });
+    return ordered;
+  } catch {
+    return [];
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function extractJsonObject(raw: string): any {
+  const cleaned = raw
+    .trim()
+    .replace(/^```json\s*/i, "")
+    .replace(/^```\s*/i, "")
+    .replace(/```\s*$/i, "")
+    .trim();
+  try {
+    return JSON.parse(cleaned);
+  } catch {
+    const firstBrace = cleaned.indexOf("{");
+    const lastBrace = cleaned.lastIndexOf("}");
+    if (firstBrace !== -1 && lastBrace > firstBrace) {
+      return JSON.parse(cleaned.slice(firstBrace, lastBrace + 1));
+    }
+    throw new Error("Invalid JSON returned by Groq model");
+  }
+}
+
+async function singleGroqRequest(opts: {
+  apiKey: string;
+  model: string;
+  messages: { role: "system" | "user" | "assistant"; content: string }[];
+  jsonMode?: boolean;
+  temperature?: number;
+  maxTokens?: number;
+}): Promise<string> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 20000);
+  try {
+    const body: Record<string, any> = {
+      model: opts.model,
+      messages: opts.messages,
+      temperature: opts.temperature ?? 0.25,
+      max_tokens: opts.maxTokens ?? 1500
+    };
+    if (opts.jsonMode) {
+      body.response_format = { type: "json_object" };
+    }
+
+    const resp = await fetch(GROQ_CHAT_COMPLETIONS_URL, {
+      method: "POST",
+      signal: controller.signal,
+      headers: {
+        Authorization: `Bearer ${opts.apiKey}`,
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify(body)
+    });
+
+    const data: any = await resp.json().catch(() => ({}));
+    if (!resp.ok) {
+      const errMsg = data?.error?.message || data?.message || `Groq API HTTP ${resp.status}`;
+      const error = new Error(errMsg) as Error & { statusCode?: number };
+      error.statusCode = resp.status;
+      throw error;
+    }
+
+    return String(data?.choices?.[0]?.message?.content || "");
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function callGroqChatWithMeta(opts: {
+  apiKey: string;
+  model?: string;
+  messages: { role: "system" | "user" | "assistant"; content: string }[];
+  jsonMode?: boolean;
+  temperature?: number;
+  maxTokens?: number;
+}): Promise<{ content: string; modelUsed: string }> {
+  const primary = opts.model || DEFAULT_GROQ_MODEL;
+  const queue: string[] = [primary];
+  for (const fallback of GROQ_FREE_FALLBACK_MODELS) {
+    if (!queue.includes(fallback)) queue.push(fallback);
+  }
+
+  let liveListLoaded = false;
+  let lastError: any = null;
+
+  for (let i = 0; i < queue.length; i++) {
+    const candidate = queue[i];
+    try {
+      const content = await singleGroqRequest({
+        ...opts,
+        model: candidate
+      });
+      return { content, modelUsed: candidate };
+    } catch (err: any) {
+      lastError = err;
+      const status = Number(err?.statusCode || 500);
+      const msgLower = String(err?.message || "").toLowerCase();
+
+      // Invalid API key won't succeed on another model
+      if (status === 401 || msgLower.includes("invalid api key")) {
+        throw err;
+      }
+
+      // If json_object format is rejected by this model, retry same model without jsonMode
+      if (
+        opts.jsonMode &&
+        status === 400 &&
+        (msgLower.includes("response_format") || msgLower.includes("json_validate_failed") || msgLower.includes("failed to generate json"))
+      ) {
+        try {
+          const content = await singleGroqRequest({
+            ...opts,
+            model: candidate,
+            jsonMode: false
+          });
+          return { content, modelUsed: candidate };
+        } catch (retryErr: any) {
+          lastError = retryErr;
+        }
+      }
+
+      // On first failure, also discover live active chat models from the user's Groq account
+      if (!liveListLoaded) {
+        liveListLoaded = true;
+        const liveModels = await fetchAvailableGroqChatModels(opts.apiKey);
+        for (const lm of liveModels) {
+          if (!queue.includes(lm)) {
+            queue.push(lm);
+          }
+        }
+      }
+    }
+  }
+
+  throw lastError || new Error("All free Groq models failed to respond");
+}
+
+async function callGroqChat(opts: {
+  apiKey: string;
+  model?: string;
+  messages: { role: "system" | "user" | "assistant"; content: string }[];
+  jsonMode?: boolean;
+  temperature?: number;
+  maxTokens?: number;
+}): Promise<string> {
+  const { content } = await callGroqChatWithMeta(opts);
+  return content;
 }
 
 const VALID_CATEGORIES = new Set(["WORK", "STUDY", "TECH", "ENTERTAINMENT", "OTHER"]);
@@ -155,25 +408,54 @@ const DISPOSABLE_DOMAINS = new Set([
 // ==========================================
 // API ROUTE 0: HEALTH CHECK
 // ==========================================
-app.get("/api/health", (_req: Request, res: Response): void => {
+app.get("/api/health", (req: Request, res: Response): void => {
+  const groqKey = resolveGroqKey(req);
   res.json({
     ok: true,
-    geminiConfigured: Boolean(ai),
+    provider: "groq",
+    defaultModel: DEFAULT_GROQ_MODEL,
+    fastModel: FAST_GROQ_MODEL,
+    fallbackModels: GROQ_FREE_FALLBACK_MODELS,
+    groqConfigured: Boolean(groqKey),
+    serverEnvConfigured: Boolean(SERVER_GROQ_KEY),
     timestamp: new Date().toISOString()
   });
 });
 
+app.get("/api/ai/models", async (req: Request, res: Response): Promise<void> => {
+  const groqKey = resolveGroqKey(req);
+  if (!groqKey) {
+    res.json({
+      ok: true,
+      live: false,
+      defaultModel: DEFAULT_GROQ_MODEL,
+      models: GROQ_FREE_FALLBACK_MODELS
+    });
+    return;
+  }
+  const liveModels = await fetchAvailableGroqChatModels(groqKey);
+  res.json({
+    ok: true,
+    live: liveModels.length > 0,
+    defaultModel: DEFAULT_GROQ_MODEL,
+    models: liveModels.length > 0 ? liveModels : GROQ_FREE_FALLBACK_MODELS
+  });
+});
+
 // ==========================================
-// API ROUTE 1: ANALYZE WEBSITE URL (AI AUTO-FILL)
+// API ROUTE 1: ANALYZE WEBSITE URL (GROQ AI AUTO-FILL)
 // ==========================================
-app.post("/api/gemini/analyze-url", async (req: Request, res: Response): Promise<void> => {
-  const { url, language } = req.body;
+async function handleAnalyzeUrl(req: Request, res: Response): Promise<void> {
+  const { url, language } = req.body || {};
   if (!url) {
     res.status(400).json({ error: "URL parameter is missing" });
     return;
   }
-  if (!ai) {
-    res.status(503).json({ error: "GEMINI_API_KEY is not configured on server." });
+  const groqKey = resolveGroqKey(req);
+  if (!groqKey) {
+    res.status(503).json({
+      error: "GROQ_API_KEY is not configured. Add it in server Secrets or activate a Groq token in the Tokens & API Keys Vault."
+    });
     return;
   }
 
@@ -181,23 +463,24 @@ app.post("/api/gemini/analyze-url", async (req: Request, res: Response): Promise
 
   try {
     const prompt = `Analyze this URL address: "${url}".
-Suggest appropriate metadata for a bookmarks manager in perfect JSON format with these exact keys:
+Suggest appropriate metadata for a bookmarks manager in valid JSON format with these exact keys:
 "title": (string, concise page title in ${language === "ar" ? "Arabic" : "English"}),
 "description": (string, brief meta description summarizing why to visit in ${language === "ar" ? "Arabic" : "English"}),
 "category": (string, strictly must be one of: "WORK", "STUDY", "TECH", "ENTERTAINMENT", "OTHER"),
 "tags": (array of strings, 3-4 lowercase keyword tags matching this site).
-Return ONLY raw JSON block. No markdown wrapper.`;
+Return ONLY raw JSON.`;
 
-    const response = await ai.models.generateContent({
-      model: "gemini-2.5-flash",
-      contents: prompt,
-      config: {
-        responseMimeType: "application/json"
-      }
+    const textResult = await callGroqChat({
+      apiKey: groqKey,
+      model: resolveGroqModel(undefined, req.header("x-groq-model")),
+      jsonMode: true,
+      messages: [
+        { role: "system", content: "You are a precise bookmark metadata analyzer. Always reply in valid JSON." },
+        { role: "user", content: prompt }
+      ]
     });
 
-    const textResult = response.text || "{}";
-    const parsed = JSON.parse(textResult.trim());
+    const parsed = extractJsonObject(textResult || "{}");
 
     res.json({
       title: parsed.title || `${host} Bookmark`,
@@ -207,15 +490,19 @@ Return ONLY raw JSON block. No markdown wrapper.`;
       faviconUrl: `https://www.google.com/s2/favicons?domain=${host}&sz=128`
     });
   } catch (err: any) {
-    console.error("Analyze URL error:", err);
-    res.status(500).json({ error: err?.message || "Analyze failed" });
+    const status = err?.statusCode && err.statusCode >= 400 && err.statusCode < 600 ? err.statusCode : 500;
+    console.error("Groq Analyze URL error:", err?.message || err);
+    res.status(status).json({ error: err?.message || "Analyze failed" });
   }
-});
+}
+
+app.post("/api/ai/analyze-url", handleAnalyzeUrl);
+app.post("/api/gemini/analyze-url", handleAnalyzeUrl);
 
 // ==========================================
 // API ROUTE 2: REAL EMAIL SYNTAX + DNS MX VERIFICATION
 // ==========================================
-app.post("/api/gemini/verify-email", async (req: Request, res: Response): Promise<void> => {
+async function handleVerifyEmail(req: Request, res: Response): Promise<void> {
   const { email } = req.body;
   const trimmed = typeof email === "string" ? email.trim() : "";
   const emailRegex = /^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+$/;
@@ -279,19 +566,25 @@ app.post("/api/gemini/verify-email", async (req: Request, res: Response): Promis
     domain: domainPart,
     nameHeuristic
   });
-});
+}
+
+app.post("/api/ai/verify-email", handleVerifyEmail);
+app.post("/api/gemini/verify-email", handleVerifyEmail);
 
 // ==========================================
-// API ROUTE 3: NATURAL LANGUAGE SEARCH
+// API ROUTE 3: NATURAL LANGUAGE SEARCH (GROQ)
 // ==========================================
-app.post("/api/gemini/natural-search", async (req: Request, res: Response): Promise<void> => {
-  const { query, bookmarks = [], emails = [] } = req.body;
+async function handleNaturalSearch(req: Request, res: Response): Promise<void> {
+  const { query, bookmarks = [], emails = [] } = req.body || {};
   if (!query) {
     res.status(400).json({ error: "Query parameter is missing" });
     return;
   }
-  if (!ai) {
-    res.status(503).json({ error: "GEMINI_API_KEY is not configured on server." });
+  const groqKey = resolveGroqKey(req);
+  if (!groqKey) {
+    res.status(503).json({
+      error: "GROQ_API_KEY is not configured. Add it in server Secrets or activate a Groq token in the Tokens & API Keys Vault."
+    });
     return;
   }
 
@@ -307,57 +600,61 @@ Provide your suggested listings in a strictly validated JSON structure with thes
 "bookmarkIds": (array of strings representing matching Bookmark IDs),
 "emailIds": (array of strings representing matching EmailContact IDs).
 
-Return ONLY raw JSON, do not wrap in markdown quotes.`;
+Return ONLY raw JSON.`;
 
-    const response = await ai.models.generateContent({
-      model: "gemini-2.5-flash",
-      contents: prompt,
-      config: {
-        responseMimeType: "application/json"
-      }
+    const raw = await callGroqChat({
+      apiKey: groqKey,
+      model: FAST_GROQ_MODEL,
+      jsonMode: true,
+      messages: [
+        { role: "system", content: "You are a semantic search engine. Always reply in valid JSON." },
+        { role: "user", content: prompt }
+      ]
     });
 
-    const raw = response.text || "{}";
-    const parsed = JSON.parse(raw.trim());
+    const parsed = extractJsonObject(raw || "{}");
     res.json({
       bookmarkIds: Array.isArray(parsed.bookmarkIds) ? parsed.bookmarkIds : [],
       emailIds: Array.isArray(parsed.emailIds) ? parsed.emailIds : []
     });
   } catch (err: any) {
-    console.error("Semantic search failed:", err);
-    res.status(500).json({ error: err?.message || "Natural search failed" });
+    const status = err?.statusCode && err.statusCode >= 400 && err.statusCode < 600 ? err.statusCode : 500;
+    console.error("Groq semantic search failed:", err?.message || err);
+    res.status(status).json({ error: err?.message || "Natural search failed" });
   }
-});
+}
+
+app.post("/api/ai/natural-search", handleNaturalSearch);
+app.post("/api/gemini/natural-search", handleNaturalSearch);
 
 // ==========================================
-// API ROUTE 4: CONVERSATIONAL ASSISTANT (CHAT)
+// API ROUTE 4: CONVERSATIONAL ASSISTANT (GROQ CHAT)
 // ==========================================
-app.post("/api/gemini/chat", async (req: Request, res: Response): Promise<void> => {
-  const { messages, bookmarks = [], emails = [], language, model = "gemini" } = req.body;
+async function handleAiChat(req: Request, res: Response): Promise<void> {
+  const { messages, bookmarks = [], emails = [], language, model = "auto" } = req.body || {};
   if (!messages || !Array.isArray(messages) || messages.length === 0) {
     res.status(400).json({ error: "Missing transcript history" });
     return;
   }
-  if (!ai) {
-    res.status(503).json({ error: "GEMINI_API_KEY is not configured on server." });
+  const groqKey = resolveGroqKey(req);
+  if (!groqKey) {
+    res.status(503).json({
+      error: "GROQ_API_KEY is not configured. Add it in server Secrets or activate a Groq token in the Tokens & API Keys Vault."
+    });
     return;
   }
 
-  const conciseMode = model === "gemini-concise";
-  const modelLabel = conciseMode ? "Gemini 2.5 Flash (Concise)" : "Gemini 2.5 Flash";
+  const selectedGroqModel = resolveGroqModel(model, req.header("x-groq-model"));
+  const conciseMode = selectedGroqModel === FAST_GROQ_MODEL || selectedGroqModel === "llama-3.1-8b-instant";
+  const modelLabel = `Groq (${selectedGroqModel})`;
 
   try {
     const bSummary = bookmarks
-      .map((b: any) => `- ${b.title || "Untitled"}: URL: ${b.url}, Cat: ${b.category}, Tags: ${(b.tags || []).join(",")}, Fav: ${b.favorite}, ID: ${b.id}`)
+      .map((b: any) => `- ${b.title || "Untitled"}: URL: ${b.url}, Cat: ${b.category}, Tags: ${(b.tags || []).join(",")}, Fav: ${b.favorite}, Broken: ${Boolean(b.isBroken)}, ID: ${b.id}`)
       .join("\n");
     const eSummary = emails
       .map((e: any) => `- ${e.name || "NoName"}: Mail: ${e.email}, Comp: ${e.company || "None"}, Priority: ${e.priority}, ID: ${e.id}`)
       .join("\n");
-
-    const promptHistory = messages.map((m: any) => ({
-      role: m.role === "user" ? "user" : "model",
-      parts: [{ text: m.content }]
-    }));
 
     const systemInstruction = `You are a helpful full-stack bookmarks & email portfolio supervisor powered by ${modelLabel}.
 The primary language is ${language === "ar" ? "Arabic (العربية)" : "English"}. Respond in this language clearly.${conciseMode ? " Keep responses extra brief (1-2 sentences)." : ""}
@@ -365,7 +662,7 @@ The primary language is ${language === "ar" ? "Arabic (العربية)" : "Engli
 You MUST output STRICT valid JSON matching this schema:
 {
   "text": "Confirmation or response message to the user in ${language === "ar" ? "Arabic" : "English"}",
-  "action": "save-bookmark" | "save-email" | "merge-duplicates" | "none",
+  "action": "save-bookmark" | "save-email" | "merge-duplicates" | "delete-broken-links" | "audit-links" | "none",
   "payload": <object or null>
 }
 
@@ -390,28 +687,33 @@ SPECIFICATIONS FOR ACTIONS:
    }
 
 3. For "merge-duplicates": set "payload" to null.
-4. For standard Q&A: set "action" to "none" and "payload" to null.
+4. For "delete-broken-links": when user asks to delete/clean broken or dead links (امسح الروابط المكسورة / احذف الروابط البايظة / نظف الروابط المعطلة), set "payload" to { "permanent": false } (or { "permanent": true } if they ask for permanent deletion).
+5. For "audit-links": when user asks to check/scan/audit links for broken ones (افحص الروابط / شوف الروابط المكسورة), set "payload" to null.
+6. For standard Q&A: set "action" to "none" and "payload" to null.
 
 BOOKMARKS DATASET:\n${bSummary || "No active bookmarks recorded yet."}
 CONTACTS DATASET:\n${eSummary || "No contacts saved yet."}
 
 Always return strictly valid JSON.`;
 
-    const response = await ai.models.generateContent({
-      model: "gemini-2.5-flash",
-      contents: [
-        { role: "user", parts: [{ text: systemInstruction }] },
-        ...promptHistory
-      ],
-      config: {
-        responseMimeType: "application/json"
-      }
+    const groqMessages: { role: "system" | "user" | "assistant"; content: string }[] = [
+      { role: "system", content: systemInstruction },
+      ...messages.map((m: any) => ({
+        role: (m.role === "user" ? "user" : "assistant") as "user" | "assistant",
+        content: String(m.content || "")
+      }))
+    ];
+
+    const { content: replyText, modelUsed } = await callGroqChatWithMeta({
+      apiKey: groqKey,
+      model: selectedGroqModel,
+      jsonMode: true,
+      messages: groqMessages
     });
 
-    const replyText = (response.text || "{}").trim();
     let parsed: any = {};
     try {
-      parsed = JSON.parse(replyText);
+      parsed = extractJsonObject(replyText);
     } catch {
       parsed = {
         text: replyText,
@@ -427,25 +729,33 @@ Always return strictly valid JSON.`;
     res.json({
       text: parsed.text || (language === "ar" ? "تمت العملية بنجاح." : "Completed."),
       action: parsed.action || "none",
-      payload: parsed.payload || null
+      payload: parsed.payload || null,
+      modelUsed
     });
   } catch (err: any) {
-    console.error("Chat routing error:", err);
-    res.status(500).json({ error: err?.message || "Assistant transaction failed" });
+    const status = err?.statusCode && err.statusCode >= 400 && err.statusCode < 600 ? err.statusCode : 500;
+    console.error("Groq chat routing error:", err?.message || err);
+    res.status(status).json({ error: err?.message || "Assistant transaction failed" });
   }
-});
+}
+
+app.post("/api/ai/chat", handleAiChat);
+app.post("/api/gemini/chat", handleAiChat);
 
 // ==========================================
-// API ROUTE 5: INTELLIGENT BROKEN URL FIXER
+// API ROUTE 5: INTELLIGENT BROKEN URL FIXER (GROQ)
 // ==========================================
-app.post("/api/gemini/fix-broken-url", async (req: Request, res: Response): Promise<void> => {
-  const { url, title, language } = req.body;
+async function handleFixBrokenUrl(req: Request, res: Response): Promise<void> {
+  const { url, title, language } = req.body || {};
   if (!url) {
     res.status(400).json({ error: "URL parameter is missing" });
     return;
   }
-  if (!ai) {
-    res.status(503).json({ error: "GEMINI_API_KEY is not configured on server." });
+  const groqKey = resolveGroqKey(req);
+  if (!groqKey) {
+    res.status(503).json({
+      error: "GROQ_API_KEY is not configured. Add it in server Secrets or activate a Groq token in the Tokens & API Keys Vault."
+    });
     return;
   }
 
@@ -470,53 +780,769 @@ Return JSON strictly:
   ]
 }`;
 
-    const response = await ai.models.generateContent({
-      model: "gemini-2.5-flash",
-      contents: prompt,
-      config: {
-        responseMimeType: "application/json"
-      }
+    const raw = await callGroqChat({
+      apiKey: groqKey,
+      model: resolveGroqModel(undefined, req.header("x-groq-model")),
+      jsonMode: true,
+      messages: [
+        { role: "system", content: "You diagnose broken URLs and output valid JSON only." },
+        { role: "user", content: prompt }
+      ]
     });
 
-    const raw = response.text || "{}";
-    const parsed = JSON.parse(raw.trim());
+    const parsed = extractJsonObject(raw || "{}");
 
     res.json({
       diagnosis: parsed.diagnosis || (isAr ? "تعذر تحديد تشخيص دقيق." : "Could not determine diagnosis."),
       suggestions: Array.isArray(parsed.suggestions) ? parsed.suggestions : []
     });
   } catch (err: any) {
-    console.error("AI Broken Link fixer failed:", err);
-    res.status(500).json({ error: err?.message || "URL fixer failed" });
+    const status = err?.statusCode && err.statusCode >= 400 && err.statusCode < 600 ? err.statusCode : 500;
+    console.error("Groq broken link fixer failed:", err?.message || err);
+    res.status(status).json({ error: err?.message || "URL fixer failed" });
   }
-});
+}
+
+app.post("/api/ai/fix-broken-url", handleFixBrokenUrl);
+app.post("/api/gemini/fix-broken-url", handleFixBrokenUrl);
 
 // ==========================================
-// API ROUTE 6: ARABIC TO ENGLISH TRANSLATOR
+// API ROUTE 6: ARABIC TO ENGLISH TRANSLATOR (GROQ)
 // ==========================================
-app.post("/api/gemini/translate", async (req: Request, res: Response): Promise<void> => {
-  const { text } = req.body;
-  if (!text || !text.trim()) {
+async function handleTranslate(req: Request, res: Response): Promise<void> {
+  const { text } = req.body || {};
+  if (!text || !String(text).trim()) {
     res.json({ translatedText: "" });
     return;
   }
-  if (!ai) {
-    res.status(503).json({ error: "GEMINI_API_KEY is not configured on server." });
+  const groqKey = resolveGroqKey(req);
+  if (!groqKey) {
+    res.status(503).json({
+      error: "GROQ_API_KEY is not configured. Add it in server Secrets or activate a Groq token in the Tokens & API Keys Vault."
+    });
     return;
   }
 
   try {
-    const prompt = `Translate the following text from Arabic to professional, prompt-engineering grade English. Ensure variable placeholders like [name], [arg] are preserved. Output ONLY the translated English text:\n\n${text.trim()}`;
+    const prompt = `Translate the following text from Arabic to professional, prompt-engineering grade English. Ensure variable placeholders like [name], [arg] are preserved. Output ONLY the translated English text:\n\n${String(text).trim()}`;
 
-    const response = await ai.models.generateContent({
-      model: "gemini-2.5-flash",
-      contents: prompt
+    const translated = await callGroqChat({
+      apiKey: groqKey,
+      model: FAST_GROQ_MODEL,
+      jsonMode: false,
+      messages: [
+        { role: "system", content: "You are a technical translator from Arabic to concise prompt-engineering English." },
+        { role: "user", content: prompt }
+      ]
     });
 
-    res.json({ translatedText: (response.text || "").trim() });
+    res.json({ translatedText: translated.trim() });
   } catch (err: any) {
-    console.error("Translation router fail:", err);
-    res.status(500).json({ error: err?.message || "Translation request failed" });
+    const status = err?.statusCode && err.statusCode >= 400 && err.statusCode < 600 ? err.statusCode : 500;
+    console.error("Groq translation fail:", err?.message || err);
+    res.status(status).json({ error: err?.message || "Translation request failed" });
+  }
+}
+
+app.post("/api/ai/translate", handleTranslate);
+app.post("/api/gemini/translate", handleTranslate);
+
+// ==========================================
+// API ROUTE 6B: LIVE API TOKEN VERIFICATION (SSRF-GUARDED, ZERO LOGGING OF SECRETS)
+// ==========================================
+app.post("/api/tokens/verify", async (req: Request, res: Response): Promise<void> => {
+  const provider = String(req.body?.provider || "custom").toLowerCase();
+  const tokenValue = String(req.body?.tokenValue || "").trim();
+  const baseUrl = typeof req.body?.baseUrl === "string" ? req.body.baseUrl.trim() : "";
+
+  if (!tokenValue) {
+    res.status(400).json({ valid: false, status: 400, detail: "Token value is required" });
+    return;
+  }
+
+  let targetUrl = "";
+  const headers: Record<string, string> = {
+    "User-Agent": "SmartWorkspaceTokenVerifier/1.0",
+    Accept: "application/json"
+  };
+
+  try {
+    if (provider === "groq") {
+      const base = baseUrl ? baseUrl.replace(/\/+$/, "") : "https://api.groq.com/openai/v1";
+      targetUrl = base.endsWith("/models") ? base : `${base}/models`;
+      headers.Authorization = `Bearer ${tokenValue}`;
+    } else if (provider === "openai") {
+      const base = baseUrl ? baseUrl.replace(/\/+$/, "") : "https://api.openai.com/v1";
+      targetUrl = base.endsWith("/models") ? base : `${base}/models`;
+      headers.Authorization = `Bearer ${tokenValue}`;
+    } else if (provider === "github") {
+      targetUrl = "https://api.github.com/user";
+      headers.Authorization = `Bearer ${tokenValue}`;
+    } else if (provider === "huggingface") {
+      targetUrl = "https://huggingface.co/api/whoami-v2";
+      headers.Authorization = `Bearer ${tokenValue}`;
+    } else if (provider === "anthropic") {
+      targetUrl = "https://api.anthropic.com/v1/models";
+      headers["x-api-key"] = tokenValue;
+      headers["anthropic-version"] = "2023-06-01";
+    } else if (provider === "supabase") {
+      if (!baseUrl) {
+        res.status(400).json({
+          valid: false,
+          status: 400,
+          detail: "Provide your Supabase Project URL (https://xxx.supabase.co) in Base URL."
+        });
+        return;
+      }
+      const base = baseUrl.replace(/\/+$/, "");
+      targetUrl = base.endsWith("/rest/v1") ? `${base}/` : `${base}/rest/v1/`;
+      headers.apikey = tokenValue;
+      headers.Authorization = `Bearer ${tokenValue}`;
+    } else if (baseUrl) {
+      targetUrl = baseUrl;
+      headers.Authorization = `Bearer ${tokenValue}`;
+    } else {
+      res.status(400).json({
+        valid: false,
+        status: 400,
+        detail: "Provide a Base URL to test custom or Firebase API tokens live."
+      });
+      return;
+    }
+
+    const safeUrl = await assertSafeExternalUrl(targetUrl);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 10000);
+
+    try {
+      const upstream = await fetch(safeUrl.toString(), {
+        method: "GET",
+        signal: controller.signal,
+        headers
+      });
+      const payload: any = await upstream.json().catch(() => ({}));
+
+      if (upstream.ok) {
+        let detail = `HTTP ${upstream.status} OK`;
+        if (provider === "groq" || provider === "openai" || provider === "anthropic") {
+          const count = Array.isArray(payload?.data) ? payload.data.length : undefined;
+          detail = count !== undefined ? `Verified (${count} models accessible)` : "Verified & Active";
+        } else if (provider === "github" && payload?.login) {
+          detail = `Verified GitHub user: @${payload.login}`;
+        } else if (provider === "huggingface" && payload?.name) {
+          detail = `Verified HuggingFace account: ${payload.name}`;
+        } else if (provider === "supabase") {
+          detail = "Verified Supabase REST API & Key";
+        }
+        res.json({
+          valid: true,
+          status: upstream.status,
+          detail,
+          checkedAt: new Date().toISOString()
+        });
+        return;
+      }
+
+      const upstreamErr =
+        payload?.error?.message ||
+        payload?.message ||
+        payload?.error ||
+        `HTTP ${upstream.status}`;
+      res.json({
+        valid: false,
+        status: upstream.status,
+        detail: String(upstreamErr),
+        checkedAt: new Date().toISOString()
+      });
+    } finally {
+      clearTimeout(timer);
+    }
+  } catch (err: any) {
+    res.status(400).json({
+      valid: false,
+      status: null,
+      detail: err?.message || "Token verification failed",
+      checkedAt: new Date().toISOString()
+    });
+  }
+});
+
+// ==========================================
+// API ROUTE 6C: SUPABASE POSTGRESQL SYNC & CRUD (ALL 6 WORKSPACE TABLES)
+// ==========================================
+const SUPABASE_TABLES = ["bookmarks", "emails", "folders", "tags", "prompts", "tokens"] as const;
+type SupabaseTableName = (typeof SUPABASE_TABLES)[number];
+const SUPABASE_TABLE_SET = new Set<string>(SUPABASE_TABLES);
+
+const SERVER_SUPABASE_URL = (process.env.SUPABASE_URL || "").trim();
+const SERVER_SUPABASE_KEY = (
+  process.env.SUPABASE_SERVICE_ROLE_KEY ||
+  process.env.SUPABASE_ANON_KEY ||
+  ""
+).trim();
+
+const SUPABASE_SCHEMA_SQL = `-- Smart Workspace Manager - Complete PostgreSQL Schema for Supabase
+-- Run this script once in your Supabase Dashboard -> SQL Editor
+
+create table if not exists public.bookmarks (
+  id text not null,
+  user_id text not null,
+  url text not null,
+  title text not null,
+  description text default '',
+  category text default 'OTHER',
+  tags jsonb default '[]'::jsonb,
+  favorite boolean default false,
+  folder_id text,
+  is_broken boolean default false,
+  favicon_url text,
+  visit_count integer default 0,
+  created_at text,
+  updated_at text,
+  primary key (user_id, id)
+);
+
+create table if not exists public.emails (
+  id text not null,
+  user_id text not null,
+  email text not null,
+  name text,
+  domain text not null,
+  company text,
+  category text default 'OTHER',
+  tags jsonb default '[]'::jsonb,
+  favorite boolean default false,
+  priority text default 'medium',
+  folder_id text,
+  notes text,
+  last_contacted text,
+  communication_count integer default 0,
+  verified boolean default false,
+  is_disposable boolean default false,
+  created_at text,
+  updated_at text,
+  primary key (user_id, id)
+);
+
+create table if not exists public.folders (
+  id text not null,
+  user_id text not null,
+  name text not null,
+  parent_id text,
+  type text default 'all',
+  created_at text,
+  primary key (user_id, id)
+);
+
+create table if not exists public.tags (
+  id text not null,
+  user_id text not null,
+  name text not null,
+  color text default '#6366f1',
+  primary key (user_id, id)
+);
+
+create table if not exists public.prompts (
+  id text not null,
+  user_id text not null,
+  title_ar text not null,
+  title_en text not null,
+  prompt_text text not null,
+  target_provider text default 'groq',
+  category_ar text default '',
+  category_en text default '',
+  created_at text,
+  primary key (user_id, id)
+);
+
+create table if not exists public.tokens (
+  id text not null,
+  user_id text not null,
+  name text not null,
+  provider text not null,
+  token_value text not null,
+  base_url text,
+  model text,
+  environment text default 'production',
+  notes text,
+  is_active boolean default false,
+  favorite boolean default false,
+  last_verified_at text,
+  verified_status text,
+  verified_detail text,
+  created_at text,
+  updated_at text,
+  primary key (user_id, id)
+);
+
+-- Enable Row Level Security & workspace access policies
+alter table public.bookmarks enable row level security;
+alter table public.emails enable row level security;
+alter table public.folders enable row level security;
+alter table public.tags enable row level security;
+alter table public.prompts enable row level security;
+alter table public.tokens enable row level security;
+
+drop policy if exists "workspace_bookmarks_rw" on public.bookmarks;
+create policy "workspace_bookmarks_rw" on public.bookmarks for all using (true) with check (true);
+
+drop policy if exists "workspace_emails_rw" on public.emails;
+create policy "workspace_emails_rw" on public.emails for all using (true) with check (true);
+
+drop policy if exists "workspace_folders_rw" on public.folders;
+create policy "workspace_folders_rw" on public.folders for all using (true) with check (true);
+
+drop policy if exists "workspace_tags_rw" on public.tags;
+create policy "workspace_tags_rw" on public.tags for all using (true) with check (true);
+
+drop policy if exists "workspace_prompts_rw" on public.prompts;
+create policy "workspace_prompts_rw" on public.prompts for all using (true) with check (true);
+
+drop policy if exists "workspace_tokens_rw" on public.tokens;
+create policy "workspace_tokens_rw" on public.tokens for all using (true) with check (true);
+`;
+
+async function resolveSupabaseClient(req: Request) {
+  const headerUrl = (req.header("x-supabase-url") || "").trim();
+  const headerKey = (req.header("x-supabase-key") || "").trim();
+  const bodyUrl = typeof req.body?.supabaseUrl === "string" ? req.body.supabaseUrl.trim() : "";
+  const bodyKey = typeof req.body?.supabaseKey === "string" ? req.body.supabaseKey.trim() : "";
+
+  const rawUrl = headerUrl || bodyUrl || SERVER_SUPABASE_URL;
+  const rawKey = headerKey || bodyKey || SERVER_SUPABASE_KEY;
+  const configuredFrom = headerUrl || bodyUrl ? "client" : SERVER_SUPABASE_URL ? "env" : "none";
+
+  if (!rawUrl || !rawKey) {
+    return { client: null, url: "", configuredFrom, error: "Supabase URL and API Key are required." };
+  }
+
+  const normalizedUrl = rawUrl.replace(/\/+$/, "");
+  const safeUrl = await assertSafeExternalUrl(normalizedUrl);
+  if (safeUrl.protocol !== "https:") {
+    throw new Error("Supabase URL must use HTTPS.");
+  }
+
+  const client = createClient(safeUrl.toString().replace(/\/+$/, ""), rawKey, {
+    auth: {
+      persistSession: false,
+      autoRefreshToken: false,
+      detectSessionInUrl: false
+    }
+  });
+
+  return { client, url: safeUrl.toString().replace(/\/+$/, ""), configuredFrom, error: null };
+}
+
+function mapAppRowToSupabase(table: SupabaseTableName, row: Record<string, any>, userId: string): Record<string, any> {
+  const now = new Date().toISOString();
+  const id = String(row?.id || `${table.slice(0, 2)}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`).slice(0, 128);
+
+  if (table === "bookmarks") {
+    return {
+      id,
+      user_id: userId,
+      url: String(row.url || ""),
+      title: String(row.title || row.url || "Untitled"),
+      description: String(row.description || ""),
+      category: normalizeCategory(row.category),
+      tags: Array.isArray(row.tags) ? row.tags : [],
+      favorite: Boolean(row.favorite),
+      folder_id: row.folderId || row.folder_id || null,
+      is_broken: Boolean(row.isBroken ?? row.is_broken),
+      favicon_url: row.faviconUrl || row.favicon_url || null,
+      visit_count: Number(row.visitCount ?? row.visit_count ?? 0) || 0,
+      created_at: String(row.createdAt || row.created_at || now),
+      updated_at: String(row.updatedAt || row.updated_at || now)
+    };
+  }
+  if (table === "emails") {
+    const emailStr = String(row.email || "");
+    const domain = String(row.domain || emailStr.split("@")[1] || "example.com").toLowerCase();
+    return {
+      id,
+      user_id: userId,
+      email: emailStr,
+      name: row.name || null,
+      domain,
+      company: row.company || null,
+      category: normalizeCategory(row.category),
+      tags: Array.isArray(row.tags) ? row.tags : [],
+      favorite: Boolean(row.favorite),
+      priority: ["high", "medium", "low"].includes(String(row.priority || "").toLowerCase())
+        ? String(row.priority).toLowerCase()
+        : "medium",
+      folder_id: row.folderId || row.folder_id || null,
+      notes: row.notes || null,
+      last_contacted: row.lastContacted || row.last_contacted || null,
+      communication_count: Number(row.communicationCount ?? row.communication_count ?? 0) || 0,
+      verified: Boolean(row.verified),
+      is_disposable: Boolean(row.isDisposable ?? row.is_disposable),
+      created_at: String(row.createdAt || row.created_at || now),
+      updated_at: String(row.updatedAt || row.updated_at || now)
+    };
+  }
+  if (table === "folders") {
+    return {
+      id,
+      user_id: userId,
+      name: String(row.name || "Untitled Folder"),
+      parent_id: row.parentId ?? row.parent_id ?? null,
+      type: ["bookmark", "email", "all"].includes(String(row.type || "")) ? String(row.type) : "all",
+      created_at: String(row.createdAt || row.created_at || now)
+    };
+  }
+  if (table === "tags") {
+    return {
+      id,
+      user_id: userId,
+      name: String(row.name || "tag"),
+      color: String(row.color || "#6366f1")
+    };
+  }
+  if (table === "prompts") {
+    return {
+      id,
+      user_id: userId,
+      title_ar: String(row.titleAr || row.title_ar || row.titleEn || "برومبت"),
+      title_en: String(row.titleEn || row.title_en || row.titleAr || "Prompt"),
+      prompt_text: String(row.promptText || row.prompt_text || ""),
+      target_provider: String(row.targetProvider || row.target_provider || "groq"),
+      category_ar: String(row.categoryAr || row.category_ar || "عام"),
+      category_en: String(row.categoryEn || row.category_en || "General"),
+      created_at: String(row.createdAt || row.created_at || now)
+    };
+  }
+  return {
+    id,
+    user_id: userId,
+    name: String(row.name || "API Key"),
+    provider: String(row.provider || "custom"),
+    token_value: String(row.tokenValue || row.token_value || ""),
+    base_url: row.baseUrl || row.base_url || null,
+    model: row.model || null,
+    environment: ["production", "development", "testing"].includes(String(row.environment || ""))
+      ? String(row.environment)
+      : "production",
+    notes: row.notes || null,
+    is_active: Boolean(row.isActive ?? row.is_active),
+    favorite: Boolean(row.favorite),
+    last_verified_at: row.lastVerifiedAt || row.last_verified_at || null,
+    verified_status: row.verifiedStatus || row.verified_status || "untested",
+    verified_detail: row.verifiedDetail || row.verified_detail || null,
+    created_at: String(row.createdAt || row.created_at || now),
+    updated_at: String(row.updatedAt || row.updated_at || now)
+  };
+}
+
+function mapSupabaseRowToApp(table: SupabaseTableName, row: Record<string, any>): Record<string, any> {
+  if (table === "bookmarks") {
+    return {
+      id: row.id,
+      userId: row.user_id,
+      url: row.url,
+      title: row.title,
+      description: row.description || "",
+      category: normalizeCategory(row.category),
+      tags: Array.isArray(row.tags) ? row.tags : [],
+      favorite: Boolean(row.favorite),
+      ...(row.folder_id ? { folderId: row.folder_id } : {}),
+      isBroken: Boolean(row.is_broken),
+      ...(row.favicon_url ? { faviconUrl: row.favicon_url } : {}),
+      visitCount: Number(row.visit_count || 0),
+      createdAt: row.created_at || new Date().toISOString(),
+      updatedAt: row.updated_at || new Date().toISOString()
+    };
+  }
+  if (table === "emails") {
+    return {
+      id: row.id,
+      userId: row.user_id,
+      email: row.email,
+      ...(row.name ? { name: row.name } : {}),
+      domain: row.domain,
+      ...(row.company ? { company: row.company } : {}),
+      category: normalizeCategory(row.category),
+      tags: Array.isArray(row.tags) ? row.tags : [],
+      favorite: Boolean(row.favorite),
+      priority: row.priority || "medium",
+      ...(row.folder_id ? { folderId: row.folder_id } : {}),
+      ...(row.notes ? { notes: row.notes } : {}),
+      ...(row.last_contacted ? { lastContacted: row.last_contacted } : {}),
+      communicationCount: Number(row.communication_count || 0),
+      verified: Boolean(row.verified),
+      isDisposable: Boolean(row.is_disposable),
+      createdAt: row.created_at || new Date().toISOString(),
+      updatedAt: row.updated_at || new Date().toISOString()
+    };
+  }
+  if (table === "folders") {
+    return {
+      id: row.id,
+      userId: row.user_id,
+      name: row.name,
+      parentId: row.parent_id ?? null,
+      type: row.type || "all",
+      createdAt: row.created_at || new Date().toISOString()
+    };
+  }
+  if (table === "tags") {
+    return {
+      id: row.id,
+      userId: row.user_id,
+      name: row.name,
+      color: row.color || "#6366f1"
+    };
+  }
+  if (table === "prompts") {
+    return {
+      id: row.id,
+      titleAr: row.title_ar,
+      titleEn: row.title_en,
+      promptText: row.prompt_text,
+      targetProvider: row.target_provider || "groq",
+      categoryAr: row.category_ar || "عام",
+      categoryEn: row.category_en || "General",
+      createdAt: row.created_at || new Date().toISOString()
+    };
+  }
+  return {
+    id: row.id,
+    userId: row.user_id,
+    name: row.name,
+    provider: row.provider,
+    tokenValue: row.token_value,
+    ...(row.base_url ? { baseUrl: row.base_url } : {}),
+    ...(row.model ? { model: row.model } : {}),
+    environment: row.environment || "production",
+    ...(row.notes ? { notes: row.notes } : {}),
+    isActive: Boolean(row.is_active),
+    favorite: Boolean(row.favorite),
+    ...(row.last_verified_at ? { lastVerifiedAt: row.last_verified_at } : {}),
+    ...(row.verified_status ? { verifiedStatus: row.verified_status } : {}),
+    ...(row.verified_detail ? { verifiedDetail: row.verified_detail } : {}),
+    createdAt: row.created_at || new Date().toISOString(),
+    updatedAt: row.updated_at || new Date().toISOString()
+  };
+}
+
+app.get("/api/supabase/schema-sql", (_req: Request, res: Response): void => {
+  res.json({
+    tables: SUPABASE_TABLES,
+    sql: SUPABASE_SCHEMA_SQL,
+    serverEnvConfigured: Boolean(SERVER_SUPABASE_URL && SERVER_SUPABASE_KEY)
+  });
+});
+
+app.post("/api/supabase/status", async (req: Request, res: Response): Promise<void> => {
+  try {
+    const { client, configuredFrom, error } = await resolveSupabaseClient(req);
+    if (!client) {
+      res.status(200).json({
+        connected: false,
+        configuredFrom,
+        error,
+        missingTables: [...SUPABASE_TABLES],
+        tables: {}
+      });
+      return;
+    }
+
+    const userId = String(req.body?.userId || "default-user").trim() || "default-user";
+    const tableStats: Record<string, { exists: boolean; count: number; error?: string }> = {};
+    const missingTables: string[] = [];
+
+    await Promise.all(
+      SUPABASE_TABLES.map(async (tbl) => {
+        const { count, error: qErr } = await client
+          .from(tbl)
+          .select("id", { count: "exact", head: true })
+          .eq("user_id", userId);
+
+        if (qErr) {
+          const isMissing =
+            qErr.code === "42P01" ||
+            qErr.code === "PGRST205" ||
+            /does not exist|could not find the table/i.test(qErr.message || "");
+          if (isMissing) {
+            missingTables.push(tbl);
+          }
+          tableStats[tbl] = {
+            exists: !isMissing,
+            count: 0,
+            error: qErr.message
+          };
+        } else {
+          tableStats[tbl] = {
+            exists: true,
+            count: count ?? 0
+          };
+        }
+      })
+    );
+
+    const anyError = Object.values(tableStats).find((s) => s.error && !missingTables.includes("bookmarks"));
+    res.json({
+      connected: missingTables.length < SUPABASE_TABLES.length || !anyError,
+      configuredFrom,
+      missingTables,
+      tables: tableStats
+    });
+  } catch (err: any) {
+    res.status(400).json({
+      connected: false,
+      configuredFrom: "error",
+      error: err?.message || "Supabase connection check failed",
+      missingTables: [...SUPABASE_TABLES],
+      tables: {}
+    });
+  }
+});
+
+app.post("/api/supabase/push", async (req: Request, res: Response): Promise<void> => {
+  try {
+    const { client, error } = await resolveSupabaseClient(req);
+    if (!client) {
+      res.status(400).json({ error: error || "Supabase not configured" });
+      return;
+    }
+
+    const userId = String(req.body?.userId || "default-user").trim() || "default-user";
+    const incomingTables = req.body?.tables || {};
+    const counts: Record<string, number> = {};
+    const errors: Record<string, string> = {};
+
+    for (const tbl of SUPABASE_TABLES) {
+      const rows = incomingTables[tbl];
+      if (!Array.isArray(rows) || rows.length === 0) {
+        counts[tbl] = 0;
+        continue;
+      }
+
+      const mapped = rows.map((r: any) => mapAppRowToSupabase(tbl, r, userId));
+      const { error: upErr } = await client.from(tbl).upsert(mapped, { onConflict: "user_id,id" });
+      if (upErr) {
+        errors[tbl] = upErr.message;
+        counts[tbl] = 0;
+      } else {
+        counts[tbl] = mapped.length;
+      }
+    }
+
+    res.json({
+      ok: Object.keys(errors).length === 0,
+      counts,
+      errors
+    });
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || "Supabase push failed" });
+  }
+});
+
+app.post("/api/supabase/pull", async (req: Request, res: Response): Promise<void> => {
+  try {
+    const { client, error } = await resolveSupabaseClient(req);
+    if (!client) {
+      res.status(400).json({ error: error || "Supabase not configured" });
+      return;
+    }
+
+    const userId = String(req.body?.userId || "default-user").trim() || "default-user";
+    const requestedTables: SupabaseTableName[] = Array.isArray(req.body?.tableNames)
+      ? req.body.tableNames.filter((t: unknown): t is SupabaseTableName => typeof t === "string" && SUPABASE_TABLE_SET.has(t))
+      : [...SUPABASE_TABLES];
+
+    const tables: Record<string, any[]> = {};
+    const errors: Record<string, string> = {};
+
+    await Promise.all(
+      requestedTables.map(async (tbl) => {
+        const { data, error: qErr } = await client.from(tbl).select("*").eq("user_id", userId);
+        if (qErr) {
+          errors[tbl] = qErr.message;
+          tables[tbl] = [];
+        } else {
+          tables[tbl] = (data || []).map((row) => mapSupabaseRowToApp(tbl, row));
+        }
+      })
+    );
+
+    res.json({
+      ok: Object.keys(errors).length === 0,
+      tables,
+      errors
+    });
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || "Supabase pull failed" });
+  }
+});
+
+app.post("/api/supabase/save-row", async (req: Request, res: Response): Promise<void> => {
+  try {
+    const { client, error } = await resolveSupabaseClient(req);
+    if (!client) {
+      res.status(400).json({ error: error || "Supabase not configured" });
+      return;
+    }
+
+    const table = String(req.body?.table || "").trim();
+    if (!SUPABASE_TABLE_SET.has(table)) {
+      res.status(400).json({ error: "Invalid Supabase table name" });
+      return;
+    }
+    const tbl = table as SupabaseTableName;
+    const userId = String(req.body?.userId || "default-user").trim() || "default-user";
+    const row = req.body?.row;
+    if (!row || typeof row !== "object") {
+      res.status(400).json({ error: "Row payload is required" });
+      return;
+    }
+
+    const mapped = mapAppRowToSupabase(tbl, row, userId);
+    const { data, error: upErr } = await client
+      .from(tbl)
+      .upsert([mapped], { onConflict: "user_id,id" })
+      .select()
+      .single();
+
+    if (upErr) {
+      res.status(400).json({ error: upErr.message });
+      return;
+    }
+
+    res.json({
+      ok: true,
+      row: mapSupabaseRowToApp(tbl, data || mapped)
+    });
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || "Supabase save failed" });
+  }
+});
+
+app.post("/api/supabase/delete-row", async (req: Request, res: Response): Promise<void> => {
+  try {
+    const { client, error } = await resolveSupabaseClient(req);
+    if (!client) {
+      res.status(400).json({ error: error || "Supabase not configured" });
+      return;
+    }
+
+    const table = String(req.body?.table || "").trim();
+    const id = String(req.body?.id || "").trim();
+    const userId = String(req.body?.userId || "default-user").trim() || "default-user";
+    if (!SUPABASE_TABLE_SET.has(table) || !id) {
+      res.status(400).json({ error: "Valid table and id are required" });
+      return;
+    }
+
+    const { error: delErr } = await client.from(table).delete().eq("user_id", userId).eq("id", id);
+    if (delErr) {
+      res.status(400).json({ error: delErr.message });
+      return;
+    }
+
+    res.json({ ok: true, id });
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || "Supabase delete failed" });
   }
 });
 
@@ -606,9 +1632,9 @@ interface TelemetryTarget {
 
 const TELEMETRY_TARGETS: TelemetryTarget[] = [
   {
-    id: "google-ai",
-    name: "Google Gemini API",
-    url: "https://generativelanguage.googleapis.com/$discovery/rest?version=v1beta"
+    id: "groq",
+    name: "Groq Cloud AI API",
+    url: "https://api.groq.com/openai/v1/models"
   },
   {
     id: "firebase",
@@ -636,9 +1662,9 @@ const TELEMETRY_TARGETS: TelemetryTarget[] = [
     url: "https://api.openai.com/v1/models"
   },
   {
-    id: "groq",
-    name: "Groq Cloud",
-    url: "https://api.groq.com"
+    id: "github",
+    name: "GitHub API",
+    url: "https://api.github.com"
   },
   {
     id: "huggingface",
@@ -647,8 +1673,9 @@ const TELEMETRY_TARGETS: TelemetryTarget[] = [
   }
 ];
 
-app.get("/api/telemetry/ping", async (_req: Request, res: Response): Promise<void> => {
+app.get("/api/telemetry/ping", async (req: Request, res: Response): Promise<void> => {
   const checkedAt = new Date().toISOString();
+  const groqConfigured = Boolean(resolveGroqKey(req));
   const targets = await Promise.all(
     TELEMETRY_TARGETS.map(async (target) => {
       const start = Date.now();
@@ -690,7 +1717,7 @@ app.get("/api/telemetry/ping", async (_req: Request, res: Response): Promise<voi
 
   res.json({
     ok: true,
-    geminiConfigured: Boolean(ai),
+    groqConfigured,
     checkedAt,
     targets
   });

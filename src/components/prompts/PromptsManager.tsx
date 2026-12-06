@@ -34,7 +34,7 @@ export function PromptsManager({
   const [titleAr, setTitleAr] = useState("");
   const [titleEn, setTitleEn] = useState("");
   const [promptText, setPromptText] = useState("");
-  const [targetProvider, setTargetProvider] = useState("gemini");
+  const [targetProvider, setTargetProvider] = useState("groq");
   const [categoryAr, setCategoryAr] = useState("");
   const [categoryEn, setCategoryEn] = useState("");
 
@@ -137,7 +137,7 @@ export function PromptsManager({
     setPromptText("");
     setArabicPromptText("");
     lastTranslatedTextRef.current = "";
-    setTargetProvider("gemini");
+    setTargetProvider("groq");
     setCategoryAr("");
     setCategoryEn("");
   };
@@ -208,11 +208,11 @@ export function PromptsManager({
   // List of unique providers compiled dynamically
   const providers = [
     { key: "all", labelAr: "الكل", labelEn: "All Systems" },
-    { key: "gemini", labelAr: "Google Gemini", labelEn: "Google Gemini" },
+    { key: "groq", labelAr: "Groq AI", labelEn: "Groq AI" },
     { key: "chatgpt", labelAr: "OpenAI ChatGPT", labelEn: "OpenAI ChatGPT" },
     { key: "openai", labelAr: "OpenAI API / LLMs", labelEn: "OpenAI / LLMs" },
-    { key: "groq", labelAr: "Groq Console", labelEn: "Groq Console" },
-    { key: "claude", labelAr: "Anthropic Claude", labelEn: "Anthropic Claude" }
+    { key: "claude", labelAr: "Anthropic Claude", labelEn: "Anthropic Claude" },
+    { key: "gemini", labelAr: "Gemini (أرشيف)", labelEn: "Gemini (Legacy)" }
   ];
 
   // Filters logic
@@ -259,8 +259,8 @@ export function PromptsManager({
           </h1>
           <p className="text-xs text-indigo-200/80 max-w-xl font-sans leading-relaxed">
             {isAr 
-              ? "نظم برومباتك باللغة الإنجليزية للوصول لأفضل مخرجات من محركات الذكاء الاصطناعي (ChatGPT, Gemini, Groq, Claude). يمكنك الإضافة والتعديل والبحث، مع ربطها تلقائياً بحساب الدخول النشط لديك."
-              : "Access robust English prompt frameworks with Arabic titles and instructions. Edit existing models, compose your own specialized algorithms, and bind them with active session credentials on-the-fly."}
+              ? "نظم برومباتك باللغة الإنجليزية مع الترجمة التلقائية الفورية عبر Groq AI (GPT-OSS 120B / 20B المجاني). يمكنك الإضافة والتعديل والبحث والربط مع التوكن النشط."
+              : "Access robust English prompt frameworks with instant Groq AI (GPT-OSS 120B / 20B) translation. Edit existing templates, compose specialized prompts, and bind them with your active session."}
           </p>
         </div>
 
@@ -360,11 +360,11 @@ export function PromptsManager({
                   onChange={(e) => setTargetProvider(e.target.value)}
                   className="w-full px-3.5 py-2.5 rounded-xl border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-950 text-gray-900 dark:text-white focus:ring-2 focus:ring-indigo-500/30 font-sans"
                 >
-                  <option value="gemini">Google Gemini</option>
+                  <option value="groq">Groq AI (GPT-OSS / Qwen Free)</option>
                   <option value="chatgpt">OpenAI ChatGPT</option>
                   <option value="openai">OpenAI API</option>
-                  <option value="groq">Groq Console</option>
                   <option value="claude">Anthropic Claude</option>
+                  <option value="gemini">Google Gemini (Legacy)</option>
                 </select>
               </div>
 

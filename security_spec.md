@@ -29,9 +29,13 @@
 11. **Chat Log History Corruption**: Trying to bulk overwrite another user's `ChatMessage` lines or inject assistant-role content pretending to be the user. (Blocked by `userId` checks and role field rules).
 12. **Prompts Title Abuse**: Trying to upload a prompt with no Arabic/English title or oversized content fields. (Blocked by length and string shape checks).
 
+### API Tokens & Keys Vault
+13. **Cross-User Token Exfiltration**: Any unauthenticated or non-owner read/list/write attempt on `/users/{userId}/tokens/{tokenId}` is strictly denied (`isOwner(userId)` + `isUserVerified()`).
+14. **Oversized or Unverified Provider Token Injection**: Rejected via strict `hasAll`/`hasOnly` keys, provider/environment enum allowlists, immutable `id`/`userId`/`createdAt`, and bounded string sizes.
+
 ---
 
 ## Zero-Trust Verification Checklist
 - **Identity Integrity Check**: Passed. Users are strictly bound to `/users/$(request.auth.uid)`.
-- **Update-Gap Shield**: Passed. Every update is bound to specific fields using `.affectedKeys().hasOnly(...)` pattern.
-- **Timestamp Integrity Verification**: Passed. `request.time` is configured across all entities.
+- **Update-Gap Shield**: Passed. Every update is bound to specific fields using `hasAll`/`hasOnly` and immutability pattern.
+- **Token Vault Isolation**: Passed. `/users/{userId}/tokens/{tokenId}` requires owner + verified email for all reads and writes.

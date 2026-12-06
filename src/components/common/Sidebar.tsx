@@ -9,7 +9,7 @@ import { useLanguage } from "../../contexts/LanguageContext";
 import { 
   FolderIcon, FolderPlus, Tag as TagIcon, Plus, Star, AlertTriangle, 
   Trash2, BarChart3, Settings as SettingsIcon, LayoutDashboard, ShieldX, CheckSquare, Network, Zap,
-  Link2, Mail
+  Link2, Mail, KeyRound, Database
 } from "lucide-react";
 
 function resolveTagHex(color?: string): string {
@@ -157,6 +157,32 @@ export function Sidebar({
           >
             <Mail className="h-4 w-4 text-emerald-500 shrink-0" />
             <span>{language === "ar" ? "الإيميلات وحسابات الخدمة 📧" : "Service Emails & SSO 📧"}</span>
+          </button>
+
+          <button
+            id="sidebar_btn_tokens"
+            onClick={() => handleSectionClick("tokens")}
+            className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs font-sans font-black transition cursor-pointer select-none ${
+              activeSection === "tokens"
+                ? "bg-amber-600 text-white shadow-md shadow-amber-500/15"
+                : "text-amber-700 dark:text-amber-400 bg-amber-50/60 dark:bg-amber-950/20 hover:bg-amber-100/60 border border-amber-200/60 dark:border-amber-950/30"
+            }`}
+          >
+            <KeyRound className="h-4 w-4 shrink-0" />
+            <span>{language === "ar" ? "سجل التوكينات ومفاتيح API 🔑" : "Tokens & API Keys 🔑"}</span>
+          </button>
+
+          <button
+            id="sidebar_btn_data_hub"
+            onClick={() => handleSectionClick("data_hub")}
+            className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs font-sans font-black transition cursor-pointer select-none ${
+              activeSection === "data_hub"
+                ? "bg-teal-600 text-white shadow-md shadow-teal-500/15"
+                : "text-teal-700 dark:text-teal-300 bg-teal-50/70 dark:bg-teal-950/25 hover:bg-teal-100/70 border border-teal-200/70 dark:border-teal-950/40"
+            }`}
+          >
+            <Database className="h-4 w-4 shrink-0" />
+            <span>{language === "ar" ? "قاعدة البيانات و Supabase و Drive 🗄️" : "Database, Export & Drive 🗄️"}</span>
           </button>
 
           <button

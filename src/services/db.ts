@@ -3,7 +3,27 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { Bookmark, EmailContact, Folder, Tag, ChatMessage, CategoryType, PriorityType, AIPrompt } from "../types";
+import { Bookmark, EmailContact, Folder, Tag, ChatMessage, CategoryType, PriorityType, AIPrompt, ApiToken } from "../types";
+
+export function syncActiveGroqTokenCache(tokens: ApiToken[]) {
+  try {
+    const activeGroq = tokens.find((t) => t.provider === "groq" && t.isActive && t.tokenValue?.trim());
+    if (activeGroq) {
+      localStorage.setItem("sm_active_groq_token", activeGroq.tokenValue.trim());
+      const preferredModel = activeGroq.model?.trim();
+      if (preferredModel && !preferredModel.toLowerCase().includes("llama-3.3-70b-versatile")) {
+        localStorage.setItem("sm_active_groq_model", preferredModel);
+      } else {
+        localStorage.removeItem("sm_active_groq_model");
+      }
+    } else {
+      localStorage.removeItem("sm_active_groq_token");
+      localStorage.removeItem("sm_active_groq_model");
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
 
 export class LocalDB {
   static getPrompts(): Promise<AIPrompt[]> {
@@ -17,7 +37,7 @@ export class LocalDB {
             titleEn: "Advanced React & Tailwind Component Architect",
             categoryAr: "تطوير الويب",
             categoryEn: "Web Development",
-            targetProvider: "gemini",
+            targetProvider: "groq",
             promptText: "Act as an expert frontend engineer. Refactor the following React component code to make it highly modular, type-safe in TypeScript, styled with Tailwind CSS, and optimized to prevent redundant re-renders. Exclude third-party icon libraries other than lucide-react. Detail each chunk clearly.",
             createdAt: new Date().toISOString()
           },
@@ -97,14 +117,14 @@ export class LocalDB {
           {
             id: "seed-b-1",
             userId: "default-user",
-            url: "https://ai.google.dev/gemini-api/docs",
-            title: "Google Gemini Developer Portal",
-            description: "Learn how to build AI-powered fullstack apps using high-efficiency model prompt architectures.",
+            url: "https://console.groq.com/docs/overview",
+            title: "Groq Cloud Developer Console",
+            description: "Ultra-fast GPT-OSS & Qwen free inference documentation and developer API key console.",
             category: CategoryType.TECH,
-            tags: ["ai", "gemini", "learning"],
+            tags: ["ai", "groq", "learning"],
             favorite: true,
             isBroken: false,
-            faviconUrl: "https://www.google.com/s2/favicons?domain=google.dev&sz=128",
+            faviconUrl: "https://www.google.com/s2/favicons?domain=groq.com&sz=128",
             createdAt: new Date().toISOString(),
             updatedAt: new Date().toISOString()
           },
@@ -121,26 +141,25 @@ export class LocalDB {
             faviconUrl: "https://www.google.com/s2/favicons?domain=tailwindcss.com&sz=128",
             createdAt: new Date().toISOString(),
             updatedAt: new Date().toISOString()
-          },
-          {
-            id: "seed-b-3",
-            userId: "default-user",
-            url: "https://broken-link-example-dead.local",
-            title: "Simulated Broken Web Link",
-            description: "A dead link created to demonstrate Gemini's smart health diagnostic warning flags.",
-            category: CategoryType.OTHER,
-            tags: ["broken", "temporary"],
-            favorite: false,
-            isBroken: true,
-            faviconUrl: "https://www.google.com/s2/favicons?domain=google.com&sz=128",
-            createdAt: new Date().toISOString(),
-            updatedAt: new Date().toISOString()
           }
         ];
         localStorage.setItem("sm_bookmarks", JSON.stringify(seedB));
         resolve(seedB);
       } else {
-        resolve(JSON.parse(data));
+        try {
+          const parsed: Bookmark[] = JSON.parse(data);
+          const cleaned = Array.isArray(parsed)
+            ? parsed.filter(
+                (b) => b?.id !== "seed-b-3" && b?.url !== "https://broken-link-example-dead.local"
+              )
+            : [];
+          if (Array.isArray(parsed) && cleaned.length !== parsed.length) {
+            localStorage.setItem("sm_bookmarks", JSON.stringify(cleaned));
+          }
+          resolve(cleaned);
+        } catch {
+          resolve([]);
+        }
       }
     });
   }
@@ -161,7 +180,7 @@ export class LocalDB {
             tags: ["corporate", "vip", "tech"],
             favorite: true,
             priority: PriorityType.HIGH,
-            notes: "Chief Executive Officer coordinates. Lead coordinator for Gemini innovation project vectors.",
+            notes: "Chief Executive Officer coordinates. Enterprise tech leadership contact.",
             communicationCount: 1,
             lastContacted: new Date().toISOString(),
             verified: true,
@@ -180,7 +199,7 @@ export class LocalDB {
             tags: ["blocked", "spam"],
             favorite: false,
             priority: PriorityType.LOW,
-            notes: "An unsafe throwaway email created to demonstrate Gemini's suspicious account threat filters.",
+            notes: "An unsafe throwaway email created to demonstrate DNS MX & disposable threat filters.",
             communicationCount: 0,
             verified: false,
             isDisposable: true,
@@ -296,16 +315,44 @@ export class LocalDB {
     return fresh;
   }
 
-  // --- SOFT DELETE MECHANISMS ---
-  static async deleteBookmark(id: string): Promise<void> {
+  // --- SOFT & BATCH DELETE MECHANISMS ---
+  static async deleteBookmark(id: string, permanent: boolean = false): Promise<void> {
     const list = await this.getBookmarks();
-    const trash = JSON.parse(localStorage.getItem("sm_trash_bookmarks") || "[]");
     const target = list.find(x => x.id === id);
     if (target) {
-      trash.push(target);
-      localStorage.setItem("sm_trash_bookmarks", JSON.stringify(trash));
+      if (!permanent) {
+        const trash: Bookmark[] = JSON.parse(localStorage.getItem("sm_trash_bookmarks") || "[]");
+        if (!trash.some((x) => x.id === target.id)) {
+          trash.push(target);
+          localStorage.setItem("sm_trash_bookmarks", JSON.stringify(trash));
+        }
+      }
       localStorage.setItem("sm_bookmarks", JSON.stringify(list.filter(x => x.id !== id)));
     }
+  }
+
+  static async deleteBookmarksBatch(ids: string[], permanent: boolean = false): Promise<number> {
+    if (!ids || ids.length === 0) return 0;
+    const idSet = new Set(ids);
+    const list = await this.getBookmarks();
+    const toRemove = list.filter((x) => idSet.has(x.id));
+    if (toRemove.length === 0) return 0;
+
+    if (!permanent) {
+      const trash: Bookmark[] = JSON.parse(localStorage.getItem("sm_trash_bookmarks") || "[]");
+      const trashIds = new Set(trash.map((x) => x.id));
+      for (const item of toRemove) {
+        if (!trashIds.has(item.id)) {
+          trash.push(item);
+          trashIds.add(item.id);
+        }
+      }
+      localStorage.setItem("sm_trash_bookmarks", JSON.stringify(trash));
+    }
+
+    const remaining = list.filter((x) => !idSet.has(x.id));
+    localStorage.setItem("sm_bookmarks", JSON.stringify(remaining));
+    return toRemove.length;
   }
 
   static async deleteEmail(id: string): Promise<void> {
@@ -313,8 +360,10 @@ export class LocalDB {
     const trash = JSON.parse(localStorage.getItem("sm_trash_emails") || "[]");
     const target = list.find(x => x.id === id);
     if (target) {
-      trash.push(target);
-      localStorage.setItem("sm_trash_emails", JSON.stringify(trash));
+      if (!trash.some((x: EmailContact) => x.id === target.id)) {
+        trash.push(target);
+        localStorage.setItem("sm_trash_emails", JSON.stringify(trash));
+      }
       localStorage.setItem("sm_emails", JSON.stringify(list.filter(x => x.id !== id)));
     }
   }
@@ -331,7 +380,15 @@ export class LocalDB {
 
   // --- RECONSTRUCTION RESTORE ---
   static async getTrash(): Promise<{ bookmarks: Bookmark[]; emails: EmailContact[] }> {
-    const bookmarks = JSON.parse(localStorage.getItem("sm_trash_bookmarks") || "[]");
+    const rawBookmarks: Bookmark[] = JSON.parse(localStorage.getItem("sm_trash_bookmarks") || "[]");
+    const bookmarks = Array.isArray(rawBookmarks)
+      ? rawBookmarks.filter(
+          (b) => b?.id !== "seed-b-3" && b?.url !== "https://broken-link-example-dead.local"
+        )
+      : [];
+    if (Array.isArray(rawBookmarks) && bookmarks.length !== rawBookmarks.length) {
+      localStorage.setItem("sm_trash_bookmarks", JSON.stringify(bookmarks));
+    }
     const emails = JSON.parse(localStorage.getItem("sm_trash_emails") || "[]");
     return { bookmarks, emails };
   }
@@ -396,5 +453,63 @@ export class LocalDB {
 
   static async clearChatMessages(): Promise<void> {
     localStorage.removeItem("sm_chat_logs");
+  }
+
+  // --- API TOKENS VAULT ---
+  static getTokens(): Promise<ApiToken[]> {
+    return new Promise((resolve) => {
+      try {
+        const data = localStorage.getItem("sm_api_tokens");
+        const parsed = data ? JSON.parse(data) : [];
+        const list = Array.isArray(parsed) ? parsed : [];
+        syncActiveGroqTokenCache(list);
+        resolve(list);
+      } catch {
+        resolve([]);
+      }
+    });
+  }
+
+  static async saveToken(
+    t: Omit<ApiToken, "id" | "createdAt" | "updatedAt"> & { id?: string }
+  ): Promise<ApiToken> {
+    const list = await this.getTokens();
+    const id = t.id || "tok-" + Math.random().toString(36).substring(2, 10);
+    const existing = list.find((x) => x.id === id);
+
+    // If activating a Groq token, deactivate other Groq tokens automatically
+    let updatedList = list;
+    if (t.provider === "groq" && t.isActive) {
+      updatedList = list.map((item) =>
+        item.provider === "groq" && item.id !== id ? { ...item, isActive: false } : item
+      );
+    }
+
+    const fresh: ApiToken = {
+      ...existing,
+      ...t,
+      id,
+      userId: t.userId || "default-user",
+      createdAt: existing?.createdAt || new Date().toISOString(),
+      updatedAt: new Date().toISOString()
+    };
+
+    const idx = updatedList.findIndex((x) => x.id === id);
+    if (idx !== -1) {
+      updatedList[idx] = fresh;
+    } else {
+      updatedList.unshift(fresh);
+    }
+
+    localStorage.setItem("sm_api_tokens", JSON.stringify(updatedList));
+    syncActiveGroqTokenCache(updatedList);
+    return fresh;
+  }
+
+  static async deleteToken(id: string): Promise<void> {
+    const list = await this.getTokens();
+    const filtered = list.filter((x) => x.id !== id);
+    localStorage.setItem("sm_api_tokens", JSON.stringify(filtered));
+    syncActiveGroqTokenCache(filtered);
   }
 }

@@ -112,6 +112,30 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "titleAr", "titleEn", "promptText", "targetProvider", "categoryAr", "categoryEn", "createdAt"]
+    },
+    "ApiToken": {
+      "title": "ApiToken",
+      "description": "Developer API keys and access tokens registered by the user",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "userId": { "type": "string" },
+        "name": { "type": "string" },
+        "provider": { "type": "string", "enum": ["groq", "openai", "anthropic", "huggingface", "github", "firebase", "supabase", "custom"] },
+        "tokenValue": { "type": "string" },
+        "baseUrl": { "type": "string" },
+        "model": { "type": "string" },
+        "environment": { "type": "string", "enum": ["production", "development", "testing"] },
+        "notes": { "type": "string" },
+        "isActive": { "type": "boolean" },
+        "favorite": { "type": "boolean" },
+        "lastVerifiedAt": { "type": "string", "format": "date-time" },
+        "verifiedStatus": { "type": "string", "enum": ["valid", "invalid", "untested"] },
+        "verifiedDetail": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "name", "provider", "tokenValue", "environment", "isActive", "favorite", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -142,6 +166,10 @@
     "users/{userId}/prompts/{promptId}": {
       "schema": { "$ref": "AIPrompt" },
       "description": "Saved prompts engineering subcollection"
+    },
+    "users/{userId}/tokens/{tokenId}": {
+      "schema": { "$ref": "ApiToken" },
+      "description": "Private API tokens and keys registry subcollection"
     }
   }
 }

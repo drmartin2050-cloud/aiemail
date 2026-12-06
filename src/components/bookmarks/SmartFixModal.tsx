@@ -7,16 +7,17 @@ import React, { useState, useEffect } from "react";
 import { Bookmark } from "../../types";
 import { useLanguage } from "../../contexts/LanguageContext";
 import { AIService } from "../../services/api";
-import { X, Loader2, Sparkles, Check, AlertTriangle, Globe, HelpCircle, ExternalLink } from "lucide-react";
+import { X, Loader2, Sparkles, Check, AlertTriangle, Globe, HelpCircle, ExternalLink, Trash2 } from "lucide-react";
 
 interface SmartFixModalProps {
   isOpen: boolean;
   bookmark: Bookmark | null;
   onClose: () => void;
   onApplyFix: (id: string, fixedUrl: string) => Promise<void>;
+  onDelete?: (id: string, permanent?: boolean) => Promise<void> | void;
 }
 
-export function SmartFixModal({ isOpen, bookmark, onClose, onApplyFix }: SmartFixModalProps) {
+export function SmartFixModal({ isOpen, bookmark, onClose, onApplyFix, onDelete }: SmartFixModalProps) {
   const { language } = useLanguage();
   const [loading, setLoading] = useState(false);
   const [diagnosis, setDiagnosis] = useState("");
@@ -24,6 +25,7 @@ export function SmartFixModal({ isOpen, bookmark, onClose, onApplyFix }: SmartFi
   const [customUrl, setCustomUrl] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [appliedIndex, setAppliedIndex] = useState<number | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState(false);
 
   useEffect(() => {
     if (isOpen && bookmark) {
@@ -32,6 +34,7 @@ export function SmartFixModal({ isOpen, bookmark, onClose, onApplyFix }: SmartFi
       setSuggestions([]);
       setCustomUrl(bookmark.url);
       setAppliedIndex(null);
+      setConfirmDelete(false);
 
       AIService.fixBrokenUrl(bookmark.url, bookmark.title, language)
         .then((res) => {
@@ -62,6 +65,19 @@ export function SmartFixModal({ isOpen, bookmark, onClose, onApplyFix }: SmartFi
       onClose();
     } catch (err) {
       console.error("Failed to apply AI link repair:", err);
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleDeleteBroken = async (permanent: boolean) => {
+    if (!onDelete) return;
+    setSubmitting(true);
+    try {
+      await onDelete(bookmark.id, permanent);
+      onClose();
+    } catch (err) {
+      console.error("Failed to delete broken bookmark:", err);
     } finally {
       setSubmitting(false);
     }
@@ -233,6 +249,59 @@ export function SmartFixModal({ isOpen, bookmark, onClose, onApplyFix }: SmartFi
                   </button>
                 </div>
               </div>
+
+              {/* Delete unrecoverable broken link */}
+              {onDelete && (
+                <div className="pt-3 border-t border-rose-100 dark:border-rose-900/40 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 bg-rose-50/60 dark:bg-rose-950/15 p-3.5 rounded-2xl">
+                  <div className="text-xs font-sans text-rose-800 dark:text-rose-300">
+                    <span className="font-bold block">
+                      {isAr ? "الرابط غير صالح أو لم يعد موجوداً؟" : "Link permanently dead?"}
+                    </span>
+                    <span className="text-[11px] opacity-80">
+                      {isAr ? "يمكنك نقله لسلة المهملات أو مسحه نهائياً من قاعدة البيانات." : "Move it to trash or permanently delete it."}
+                    </span>
+                  </div>
+                  {!confirmDelete ? (
+                    <button
+                      id="btn_smart_fix_delete_broken"
+                      type="button"
+                      disabled={submitting}
+                      onClick={() => setConfirmDelete(true)}
+                      className="px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-sans font-bold flex items-center gap-1.5 cursor-pointer transition shrink-0 self-start sm:self-auto"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      <span>{isAr ? "حذف الرابط التالف" : "Delete Broken Link"}</span>
+                    </button>
+                  ) : (
+                    <div className="flex items-center gap-1.5 flex-wrap shrink-0">
+                      <button
+                        type="button"
+                        disabled={submitting}
+                        onClick={() => handleDeleteBroken(false)}
+                        className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-bold cursor-pointer transition"
+                      >
+                        {isAr ? "نقل للمهملات" : "Move to Trash"}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={submitting}
+                        onClick={() => handleDeleteBroken(true)}
+                        className="px-3 py-1.5 rounded-lg bg-rose-700 hover:bg-rose-800 text-white text-[11px] font-bold cursor-pointer transition"
+                      >
+                        {isAr ? "حذف نهائي" : "Delete Forever"}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={submitting}
+                        onClick={() => setConfirmDelete(false)}
+                        className="px-2.5 py-1.5 rounded-lg border border-gray-200 dark:border-gray-700 text-gray-600 dark:text-gray-300 text-[11px] font-semibold cursor-pointer"
+                      >
+                        {isAr ? "إلغاء" : "Cancel"}
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
             </>
           )}
         </div>

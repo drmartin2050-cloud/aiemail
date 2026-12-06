@@ -29,13 +29,15 @@ import { NetworkTelemetry } from "./pages/NetworkTelemetry";
 import { EmailsManagerPage } from "./pages/EmailsManagerPage";
 import { DeploymentAndLanding } from "./pages/DeploymentAndLanding";
 import { RegisterBookmarkPage } from "./pages/RegisterBookmarkPage";
+import { TokensVaultPage } from "./pages/TokensVaultPage";
+import { DataHubPage } from "./pages/DataHubPage";
 
 // Cards
 import { BookmarkCard } from "./components/bookmarks/BookmarkCard";
 import { EmailCard } from "./components/emails/EmailCard";
 
 import { Bookmark, EmailContact, CategoryType } from "./types";
-import { Plus, FolderPlus, TagIcon, Sparkles, Filter, X } from "lucide-react";
+import { Plus, FolderPlus, TagIcon, Sparkles, Filter, X, Trash2, AlertTriangle } from "lucide-react";
 
 function WorkspaceApp() {
   const { language, t, dir } = useLanguage();
@@ -48,22 +50,29 @@ function WorkspaceApp() {
     folders,
     tags,
     prompts,
+    tokens,
     trashBookmarks,
     trashEmails,
     loading,
     refreshAll,
     saveBookmark,
     deleteBookmark,
+    deleteBrokenBookmarks,
     auditAllSavedWebsites,
+    scanAndDeleteBrokenBookmarks,
     importBookmarksHTML,
     saveEmail,
     deleteEmail,
     registerEmailTouchPoint,
     registerBookmarkVisit,
     saveFolder,
+    deleteFolder,
     saveTag,
+    deleteTag,
     savePrompt,
     deletePrompt,
+    saveToken,
+    deleteToken,
     restoreBookmark,
     restoreEmail,
     purgeBookmarkPermanently,
@@ -113,6 +122,10 @@ function WorkspaceApp() {
   // Editing payloads
   const [editingBookmark, setEditingBookmark] = useState<Bookmark | undefined>(undefined);
   const [editingContact, setEditingContact] = useState<EmailContact | undefined>(undefined);
+  const [confirmBulkDeleteBroken, setConfirmBulkDeleteBroken] = useState(false);
+  const [bulkDeletingBroken, setBulkDeletingBroken] = useState(false);
+  const [auditingBookmarks, setAuditingBookmarks] = useState(false);
+  const [bookmarksStatusNotice, setBookmarksStatusNotice] = useState<string | null>(null);
 
   // KEYBOARD ACCESSIBILITY LISTENERS
   useEffect(() => {
@@ -321,6 +334,11 @@ function WorkspaceApp() {
           if (pr && pr.promptText) await savePrompt(pr);
         }
       }
+      if (Array.isArray(parsed.tokens)) {
+        for (const tk of parsed.tokens) {
+          if (tk && tk.name && tk.tokenValue) await saveToken(tk);
+        }
+      }
       await refreshAll();
       return true;
     } catch (err) {
@@ -351,6 +369,51 @@ function WorkspaceApp() {
 
   const brokenLinksStats = bookmarks.filter(b => b.isBroken).length;
   const disposableEmailStats = emails.filter(e => e.isDisposable).length;
+
+  const handleBulkDeleteBrokenFromApp = async (permanent: boolean = false) => {
+    setBulkDeletingBroken(true);
+    try {
+      const deletedCount = await deleteBrokenBookmarks(undefined, permanent);
+      setConfirmBulkDeleteBroken(false);
+      setBookmarksStatusNotice(
+        deletedCount > 0
+          ? (language === "ar"
+              ? `تم حذف ${deletedCount} روابط مكسورة بنجاح.`
+              : `Deleted ${deletedCount} broken links.`)
+          : (language === "ar"
+              ? "لا توجد روابط مكسورة لحذفها."
+              : "No broken links to delete.")
+      );
+      if (smartFilter === "broken") {
+        setSmartFilter(null);
+      }
+    } catch (err: any) {
+      setBookmarksStatusNotice(err?.message || (language === "ar" ? "فشل حذف الروابط المكسورة." : "Failed to delete broken links."));
+    } finally {
+      setBulkDeletingBroken(false);
+    }
+  };
+
+  const handleAuditFromBookmarksPage = async () => {
+    setAuditingBookmarks(true);
+    setBookmarksStatusNotice(null);
+    try {
+      const deadCount = await auditAllSavedWebsites();
+      setBookmarksStatusNotice(
+        deadCount > 0
+          ? (language === "ar"
+              ? `تم فحص الروابط: تم رصد ${deadCount} رابط مكسور. يمكنك حذفها الآن بضغطة زر.`
+              : `Audit complete: Found ${deadCount} broken links ready to delete.`)
+          : (language === "ar"
+              ? "تم فحص جميع الروابط: كل الروابط سليمة ولا توجد روابط مكسورة."
+              : "Audit complete: All bookmarks are reachable.")
+      );
+    } catch (err: any) {
+      setBookmarksStatusNotice(err?.message || (language === "ar" ? "تعذر إتمام فحص الروابط." : "Failed to audit URLs."));
+    } finally {
+      setAuditingBookmarks(false);
+    }
+  };
 
   return (
     <div dir={dir} className="min-h-screen bg-gray-50/50 dark:bg-gray-950 text-gray-800 dark:text-gray-100 flex flex-col" id="app_workspace_base">
@@ -394,7 +457,7 @@ function WorkspaceApp() {
 
           {/* Active filter / Search results alert indicator banner */}
           {(activeSearchQuery || selectedCategory || selectedTag || selectedFolderId || smartFilter) && (
-            <div className="bg-indigo-50/35 dark:bg-indigo-950/20 border border-indigo-100/50 dark:border-indigo-950/80 p-3.5 rounded-xl flex items-center justify-between" id="active_filters_banner">
+            <div className="bg-indigo-50/35 dark:bg-indigo-950/20 border border-indigo-100/50 dark:border-indigo-950/80 p-3.5 rounded-xl flex flex-wrap items-center justify-between gap-2.5" id="active_filters_banner">
               <div className="flex items-center gap-2.5 text-xs text-indigo-800 dark:text-indigo-400 font-sans font-semibold">
                 <Filter className="h-4 w-4 text-indigo-500 shrink-0" />
                 <span>
@@ -405,20 +468,64 @@ function WorkspaceApp() {
                   {!activeSearchQuery && smartFilter ? `${t("stats.recentActivity")}: ${t(smartFilter === "favorites" ? "favorites" : smartFilter === "broken" ? "brokenLinks" : "disposableEmails")}` : ""}
                 </span>
               </div>
-              <button
-                id="btn_clear_active_search_filters"
-                onClick={() => {
-                  handleClearSearchesToggle();
-                  setSelectedFolderId(null);
-                  setSelectedCategory(null);
-                  setSelectedTag(null);
-                  setSmartFilter(null);
-                }}
-                className="text-xs text-rose-600 hover:text-rose-700 font-semibold flex items-center gap-1 cursor-pointer font-sans"
-              >
-                <X className="h-3.5 w-3.5" />
-                <span>مسح الفلاتر</span>
-              </button>
+              <div className="flex items-center gap-2 flex-wrap">
+                {smartFilter === "broken" && brokenLinksStats > 0 && !confirmBulkDeleteBroken && (
+                  <button
+                    id="btn_banner_delete_all_broken"
+                    type="button"
+                    onClick={() => setConfirmBulkDeleteBroken(true)}
+                    className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-bold flex items-center gap-1 cursor-pointer transition"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    <span>
+                      {language === "ar" ? `حذف كل المكسورة (${brokenLinksStats})` : `Delete All Broken (${brokenLinksStats})`}
+                    </span>
+                  </button>
+                )}
+                {smartFilter === "broken" && brokenLinksStats > 0 && confirmBulkDeleteBroken && (
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <button
+                      type="button"
+                      disabled={bulkDeletingBroken}
+                      onClick={() => handleBulkDeleteBrokenFromApp(false)}
+                      className="px-2.5 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-bold cursor-pointer"
+                    >
+                      {language === "ar" ? "نقل للمهملات" : "Trash"}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={bulkDeletingBroken}
+                      onClick={() => handleBulkDeleteBrokenFromApp(true)}
+                      className="px-2.5 py-1 rounded-lg bg-rose-700 hover:bg-rose-800 text-white text-[11px] font-bold cursor-pointer"
+                    >
+                      {language === "ar" ? "حذف نهائي" : "Permanent"}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={bulkDeletingBroken}
+                      onClick={() => setConfirmBulkDeleteBroken(false)}
+                      className="px-2 py-1 rounded-lg border border-gray-200 dark:border-gray-700 text-[11px] font-semibold cursor-pointer"
+                    >
+                      {language === "ar" ? "إلغاء" : "Cancel"}
+                    </button>
+                  </div>
+                )}
+                <button
+                  id="btn_clear_active_search_filters"
+                  onClick={() => {
+                    handleClearSearchesToggle();
+                    setSelectedFolderId(null);
+                    setSelectedCategory(null);
+                    setSelectedTag(null);
+                    setSmartFilter(null);
+                    setConfirmBulkDeleteBroken(false);
+                  }}
+                  className="text-xs text-rose-600 hover:text-rose-700 font-semibold flex items-center gap-1 cursor-pointer font-sans"
+                >
+                  <X className="h-3.5 w-3.5" />
+                  <span>مسح الفلاتر</span>
+                </button>
+              </div>
             </div>
           )}
 
@@ -454,28 +561,100 @@ function WorkspaceApp() {
                     onMoveToFolder={handleMoveToFolder}
                     onSmartFix={(b) => setFixingBookmark(b)}
                     onAddPresetBookmark={async (b) => saveBookmark({ ...b, userId: "default-user" })}
+                    onDeleteBrokenBookmarks={deleteBrokenBookmarks}
+                    onShowBrokenLinks={() => {
+                      setSmartFilter("broken");
+                      setActiveSection("bookmarks");
+                    }}
                   />
                 )}
 
                 {/* 2. Bookmarks listing */}
                 {activeSection === "bookmarks" && (
                   <div className="space-y-4" id="view_bookmarks_page">
-                    <div className="flex items-center justify-between pb-2 border-b border-gray-100 dark:border-gray-800" id="bookmarks_page_header">
+                    <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-gray-100 dark:border-gray-800" id="bookmarks_page_header">
                       <h2 className="font-sans font-bold text-lg text-gray-950 dark:text-white flex items-center gap-2">
                         {t("bookmarks")}
                         <span className="text-xs font-mono font-medium bg-indigo-50 dark:bg-indigo-950 px-2.5 py-0.5 rounded-full text-indigo-600">
                           {filteredBookmarks.length}
                         </span>
                       </h2>
-                      <button
-                        id="btn_add_bookmark_trigger"
-                        onClick={handleAddBookmarkClick}
-                        className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer shadow-md shadow-indigo-600/10 transition"
-                      >
-                        <Plus className="h-4 w-4" />
-                        <span>{t("addBookmark")}</span>
-                      </button>
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <button
+                          id="btn_bookmarks_audit_urls"
+                          type="button"
+                          disabled={auditingBookmarks}
+                          onClick={handleAuditFromBookmarksPage}
+                          className="px-3.5 py-2 border border-amber-200 dark:border-amber-800 bg-amber-50/70 dark:bg-amber-950/30 hover:bg-amber-100/70 text-amber-800 dark:text-amber-300 rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition"
+                        >
+                          <AlertTriangle className={`h-3.5 w-3.5 ${auditingBookmarks ? "animate-spin" : ""}`} />
+                          <span>{language === "ar" ? (auditingBookmarks ? "جاري الفحص..." : "فحص الروابط") : (auditingBookmarks ? "Scanning..." : "Scan Broken Links")}</span>
+                        </button>
+
+                        {brokenLinksStats > 0 && !confirmBulkDeleteBroken && (
+                          <button
+                            id="btn_bookmarks_delete_all_broken"
+                            type="button"
+                            onClick={() => setConfirmBulkDeleteBroken(true)}
+                            className="px-3.5 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition shadow-sm"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                            <span>{language === "ar" ? `حذف التالفة (${brokenLinksStats})` : `Delete Broken (${brokenLinksStats})`}</span>
+                          </button>
+                        )}
+
+                        {brokenLinksStats > 0 && confirmBulkDeleteBroken && (
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <button
+                              type="button"
+                              disabled={bulkDeletingBroken}
+                              onClick={() => handleBulkDeleteBrokenFromApp(false)}
+                              className="px-3 py-1.5 bg-amber-600 hover:bg-amber-700 text-white rounded-lg text-xs font-bold cursor-pointer"
+                            >
+                              {language === "ar" ? "نقل للمهملات" : "Move to Trash"}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={bulkDeletingBroken}
+                              onClick={() => handleBulkDeleteBrokenFromApp(true)}
+                              className="px-3 py-1.5 bg-rose-700 hover:bg-rose-800 text-white rounded-lg text-xs font-bold cursor-pointer"
+                            >
+                              {language === "ar" ? "حذف نهائي" : "Delete Forever"}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={bulkDeletingBroken}
+                              onClick={() => setConfirmBulkDeleteBroken(false)}
+                              className="px-2.5 py-1.5 border border-gray-200 dark:border-gray-700 rounded-lg text-xs font-semibold cursor-pointer"
+                            >
+                              {language === "ar" ? "إلغاء" : "Cancel"}
+                            </button>
+                          </div>
+                        )}
+
+                        <button
+                          id="btn_add_bookmark_trigger"
+                          onClick={handleAddBookmarkClick}
+                          className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer shadow-md shadow-indigo-600/10 transition"
+                        >
+                          <Plus className="h-4 w-4" />
+                          <span>{t("addBookmark")}</span>
+                        </button>
+                      </div>
                     </div>
+
+                    {bookmarksStatusNotice && (
+                      <div className="p-3 rounded-xl bg-indigo-50/70 dark:bg-indigo-950/30 border border-indigo-200/60 dark:border-indigo-900/50 text-xs font-semibold text-indigo-800 dark:text-indigo-300 flex items-center justify-between">
+                        <span>{bookmarksStatusNotice}</span>
+                        <button
+                          type="button"
+                          onClick={() => setBookmarksStatusNotice(null)}
+                          className="text-indigo-500 hover:text-indigo-700 cursor-pointer px-1"
+                        >
+                          ✕
+                        </button>
+                      </div>
+                    )}
 
                     <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5" id="bookmarks_cards_grid">
                       {filteredBookmarks.length === 0 ? (
@@ -542,6 +721,7 @@ function WorkspaceApp() {
                     folders={folders}
                     tags={tags}
                     prompts={prompts}
+                    tokens={tokens}
                     onImportBookmarksHTML={importBookmarksHTML}
                     onImportJSON={invokeJsonImport}
                     onRefresh={refreshAll}
@@ -584,6 +764,40 @@ function WorkspaceApp() {
                     onNavigateToSection={setActiveSection}
                   />
                 )}
+
+                {/* 10. API Tokens & Keys Registry Vault */}
+                {activeSection === "tokens" && (
+                  <TokensVaultPage
+                    tokens={tokens}
+                    onSaveToken={saveToken}
+                    onDeleteToken={deleteToken}
+                  />
+                )}
+
+                {/* 11. Database, Supabase Sync, Multi-Format Export & Google Drive Hub */}
+                {activeSection === "data_hub" && (
+                  <DataHubPage
+                    bookmarks={bookmarks}
+                    emails={emails}
+                    folders={folders}
+                    tags={tags}
+                    prompts={prompts}
+                    tokens={tokens}
+                    onSaveBookmark={saveBookmark}
+                    onDeleteBookmark={deleteBookmark}
+                    onSaveEmail={saveEmail}
+                    onDeleteEmail={deleteEmail}
+                    onSaveFolder={saveFolder}
+                    onDeleteFolder={deleteFolder}
+                    onSaveTag={saveTag}
+                    onDeleteTag={deleteTag}
+                    onSavePrompt={savePrompt}
+                    onDeletePrompt={deletePrompt}
+                    onSaveToken={saveToken}
+                    onDeleteToken={deleteToken}
+                    onRefresh={refreshAll}
+                  />
+                )}
               </>
             )}
           </section>
@@ -599,6 +813,8 @@ function WorkspaceApp() {
         mergeDuplicates={mergeDuplicates}
         onSaveBookmark={saveBookmark}
         onSaveEmail={saveEmail}
+        onScanAndDeleteBroken={scanAndDeleteBrokenBookmarks}
+        auditAllSavedWebsites={auditAllSavedWebsites}
       />
 
       {/* 24 Hours Automated database backup prompt router */}
@@ -608,6 +824,7 @@ function WorkspaceApp() {
         folders={folders}
         tags={tags}
         prompts={prompts}
+        tokens={tokens}
         trashBookmarks={trashBookmarks}
         trashEmails={trashEmails}
       />
@@ -756,6 +973,10 @@ function WorkspaceApp() {
         bookmark={fixingBookmark}
         onClose={() => setFixingBookmark(null)}
         onApplyFix={handleApplySmartFix}
+        onDelete={async (id, permanent) => {
+          await deleteBookmark(id, permanent);
+          setFixingBookmark(null);
+        }}
       />
 
     </div>

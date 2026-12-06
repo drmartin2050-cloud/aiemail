@@ -155,18 +155,18 @@ export function NetworkTelemetry() {
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 rounded-2xl p-4 shadow-sm">
           <div className="flex items-center justify-between text-xs text-gray-500 mb-1">
-            <span>{isAr ? "حالة الخادم والذكاء" : "Server & Gemini Key"}</span>
+            <span>{isAr ? "حالة الخادم وذكاء Groq" : "Server & Groq API Key"}</span>
             <ShieldCheck className="w-4 h-4 text-emerald-500" />
           </div>
           <p className="text-lg font-bold text-gray-900 dark:text-white">
-            {pingData?.geminiConfigured
+            {pingData?.groqConfigured
               ? isAr
-                ? "متصل ومهيأ"
-                : "Configured & Active"
+                ? "متصل ومهيأ (Groq)"
+                : "Configured & Active (Groq)"
               : pingData
               ? isAr
-                ? "مفتاح Gemini مفقود"
-                : "Missing Gemini Key"
+                ? "مفتاح Groq مفقود"
+                : "Missing Groq Key"
               : "..."}
           </p>
           <p className="text-[11px] text-gray-400 mt-1">

@@ -35,6 +35,8 @@ interface DashboardProps {
   onSmartFix?: (bookmark: Bookmark) => void;
   onRecordBookmarkVisit?: (id: string) => void;
   onAddPresetBookmark: (b: Omit<Bookmark, "id" | "createdAt" | "updatedAt" | "userId">) => Promise<any>;
+  onDeleteBrokenBookmarks?: (ids?: string[], permanent?: boolean) => Promise<number>;
+  onShowBrokenLinks?: () => void;
 }
 
 export function Dashboard({
@@ -57,7 +59,9 @@ export function Dashboard({
   onMoveToFolder,
   onSmartFix,
   onRecordBookmarkVisit,
-  onAddPresetBookmark
+  onAddPresetBookmark,
+  onDeleteBrokenBookmarks,
+  onShowBrokenLinks
 }: DashboardProps) {
   const { t, language, dir } = useLanguage();
   const [auditing, setAuditing] = useState(false);
@@ -65,6 +69,9 @@ export function Dashboard({
   const [auditError, setAuditError] = useState<string | null>(null);
   const [merging, setMerging] = useState(false);
   const [mergeReport, setMergeReport] = useState<{ b: number; e: number } | null>(null);
+  const [confirmDeleteBroken, setConfirmDeleteBroken] = useState(false);
+  const [deletingBroken, setDeletingBroken] = useState(false);
+  const [deletedBrokenReport, setDeletedBrokenReport] = useState<number | null>(null);
 
   const brokenLinksCount = bookmarks.filter(b => b.isBroken).length;
   const disposableCount = emails.filter(e => e.isDisposable).length;
@@ -74,6 +81,7 @@ export function Dashboard({
     setAuditing(true);
     setAuditReport(null);
     setAuditError(null);
+    setDeletedBrokenReport(null);
     try {
       const deadCount = await auditAllSavedWebsites();
       setAuditReport(deadCount);
@@ -81,6 +89,22 @@ export function Dashboard({
       setAuditError(err?.message || (language === "ar" ? "تعذر إتمام فحص الروابط الآن." : "Failed to complete URL audit."));
     } finally {
       setAuditing(false);
+    }
+  };
+
+  const handleDeleteAllBroken = async (permanent: boolean = false) => {
+    if (!onDeleteBrokenBookmarks) return;
+    setDeletingBroken(true);
+    setAuditError(null);
+    try {
+      const count = await onDeleteBrokenBookmarks(undefined, permanent);
+      setDeletedBrokenReport(count);
+      setConfirmDeleteBroken(false);
+      setAuditReport(null);
+    } catch (err: any) {
+      setAuditError(err?.message || (language === "ar" ? "تعذر حذف الروابط المكسورة." : "Failed to delete broken links."));
+    } finally {
+      setDeletingBroken(false);
     }
   };
 
@@ -103,7 +127,7 @@ export function Dashboard({
   return (
     <div className="space-y-6" id="dashboard_view_container">
       {/* Dynamic Alerts Center */}
-      {(auditReport !== null || auditError !== null || mergeReport !== null || brokenLinksCount > 0) && (
+      {(auditReport !== null || auditError !== null || mergeReport !== null || deletedBrokenReport !== null || brokenLinksCount > 0) && (
         <div className="space-y-3" id="dashboard_notifiers_stack">
           {auditError && (
             <div className="bg-rose-50 dark:bg-rose-950/20 border border-rose-200/50 dark:border-rose-900/30 p-4 rounded-xl flex items-center gap-3 text-rose-800 dark:text-rose-300 text-xs font-semibold" id="audit_error_alert_strip">
@@ -112,23 +136,125 @@ export function Dashboard({
             </div>
           )}
           {brokenLinksCount > 0 && (
-            <div className="bg-rose-50 dark:bg-rose-950/20 border border-rose-200/50 dark:border-rose-900/30 p-4 rounded-xl flex items-center gap-3 text-rose-800 dark:text-rose-300 text-xs font-semibold" id="recent_broken_alert_strip">
-              <ShieldAlert className="h-4.5 w-4.5 text-rose-500 animate-pulse shrink-0" />
+            <div className="bg-rose-50 dark:bg-rose-950/20 border border-rose-200/60 dark:border-rose-900/40 p-4 rounded-xl flex flex-col md:flex-row md:items-center justify-between gap-3 text-rose-800 dark:text-rose-300 text-xs font-semibold" id="recent_broken_alert_strip">
+              <div className="flex items-center gap-3">
+                <ShieldAlert className="h-4.5 w-4.5 text-rose-500 animate-pulse shrink-0" />
+                <span>
+                  {language === "ar"
+                    ? `تم رصد عدد ${brokenLinksCount} روابط مكسورة أو غير مستجيبة. يمكنك مراجعتها أو حذفها فوراً بضغطة زر.`
+                    : `Detected ${brokenLinksCount} broken or unreachable links. Review or delete them in one click.`}
+                </span>
+              </div>
+
+              <div className="flex items-center gap-2 flex-wrap shrink-0">
+                {onShowBrokenLinks && (
+                  <button
+                    id="btn_alert_view_broken"
+                    type="button"
+                    onClick={onShowBrokenLinks}
+                    className="px-3 py-1.5 rounded-lg border border-rose-200 dark:border-rose-800 bg-white dark:bg-gray-900 text-rose-700 dark:text-rose-300 hover:bg-rose-100/50 text-[11px] font-bold cursor-pointer transition"
+                  >
+                    {language === "ar" ? "عرض التالفة" : "View Broken"}
+                  </button>
+                )}
+
+                {onDeleteBrokenBookmarks && !confirmDeleteBroken && (
+                  <button
+                    id="btn_alert_delete_all_broken"
+                    type="button"
+                    disabled={deletingBroken}
+                    onClick={() => setConfirmDeleteBroken(true)}
+                    className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-bold flex items-center gap-1.5 cursor-pointer transition shadow-sm"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    <span>
+                      {language === "ar"
+                        ? `حذف كل التالفة (${brokenLinksCount})`
+                        : `Delete All Broken (${brokenLinksCount})`}
+                    </span>
+                  </button>
+                )}
+
+                {onDeleteBrokenBookmarks && confirmDeleteBroken && (
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <button
+                      id="btn_confirm_broken_trash"
+                      type="button"
+                      disabled={deletingBroken}
+                      onClick={() => handleDeleteAllBroken(false)}
+                      className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-bold cursor-pointer transition"
+                    >
+                      {deletingBroken
+                        ? (language === "ar" ? "جاري الحذف..." : "Deleting...")
+                        : (language === "ar" ? "نقل للمهملات" : "Move to Trash")}
+                    </button>
+                    <button
+                      id="btn_confirm_broken_perm"
+                      type="button"
+                      disabled={deletingBroken}
+                      onClick={() => handleDeleteAllBroken(true)}
+                      className="px-3 py-1.5 rounded-lg bg-rose-700 hover:bg-rose-800 text-white text-[11px] font-bold cursor-pointer transition"
+                    >
+                      {language === "ar" ? "حذف نهائي" : "Delete Forever"}
+                    </button>
+                    <button
+                      id="btn_cancel_broken_delete"
+                      type="button"
+                      disabled={deletingBroken}
+                      onClick={() => setConfirmDeleteBroken(false)}
+                      className="px-2.5 py-1.5 rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 text-gray-600 dark:text-gray-300 text-[11px] font-semibold cursor-pointer"
+                    >
+                      {language === "ar" ? "إلغاء" : "Cancel"}
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+          {deletedBrokenReport !== null && (
+            <div className="bg-emerald-50 dark:bg-emerald-950/20 border border-emerald-200/50 dark:border-emerald-900/30 p-4 rounded-xl flex items-center gap-3 text-emerald-800 dark:text-emerald-400 text-xs font-semibold" id="deleted_broken_alert_strip">
+              <Trash2 className="h-4.5 w-4.5 text-emerald-500 shrink-0" />
               <span>
-                {language === "ar"
-                  ? `تنبيه أمني: تم رصد عدد ${brokenLinksCount} روابط تالفة أو غير مستجيبة في حزمتك. ينصح بحذفها أو تعديلها!`
-                  : `Security Alert: Detected ${brokenLinksCount} dead or unreachable links. Run a health audit to clear them!`}
+                {deletedBrokenReport > 0
+                  ? (language === "ar"
+                      ? `تم حذف ${deletedBrokenReport} من الروابط المكسورة بنجاح.`
+                      : `Successfully deleted ${deletedBrokenReport} broken links.`)
+                  : (language === "ar"
+                      ? "لا توجد روابط مكسورة لحذفها — جميع روابطك سليمة!"
+                      : "No broken links found to delete — all links are healthy!")}
               </span>
             </div>
           )}
           {auditReport !== null && (
-            <div className="bg-indigo-50 dark:bg-indigo-950/20 border border-indigo-200/50 dark:border-indigo-900/30 p-4 rounded-xl flex items-center gap-3 text-indigo-805 dark:text-indigo-400 text-xs font-semibold" id="audit_success_alert_strip">
-              <CheckSquare className="h-4.5 w-4.5 text-indigo-550 shrink-0" />
-              <span>
-                {language === "ar"
-                  ? `أكتمل التدقيق الشامل بالنجاح: تم تصنيف عدد ${auditReport} موقع معطل.`
-                  : `Audit completed successfully: Flagged ${auditReport} broken web addresses.`}
-              </span>
+            <div className="bg-indigo-50 dark:bg-indigo-950/20 border border-indigo-200/50 dark:border-indigo-900/30 p-4 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-indigo-805 dark:text-indigo-400 text-xs font-semibold" id="audit_success_alert_strip">
+              <div className="flex items-center gap-3">
+                <CheckSquare className="h-4.5 w-4.5 text-indigo-550 shrink-0" />
+                <span>
+                  {auditReport === 0
+                    ? (language === "ar"
+                        ? "اكتمل الفحص الحقيقي: جميع الروابط المحفوظة تستجيب وسليمة (0 رابط مكسور)."
+                        : "Real audit complete: All saved URLs are reachable (0 broken links).")
+                    : (language === "ar"
+                        ? `اكتمل الفحص الحقيقي: تم اكتشاف ${auditReport} رابط معطل أو غير مستجيب.`
+                        : `Real audit complete: Flagged ${auditReport} broken or unreachable links.`)}
+                </span>
+              </div>
+              {auditReport > 0 && onDeleteBrokenBookmarks && (
+                <button
+                  id="btn_audit_delete_flagged"
+                  type="button"
+                  disabled={deletingBroken}
+                  onClick={() => handleDeleteAllBroken(false)}
+                  className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-bold flex items-center gap-1.5 cursor-pointer transition shrink-0 self-start sm:self-auto"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  <span>
+                    {language === "ar"
+                      ? `حذف المعطلة الآن (${auditReport})`
+                      : `Delete Flagged (${auditReport})`}
+                  </span>
+                </button>
+              )}
             </div>
           )}
           {mergeReport !== null && (
@@ -207,7 +333,7 @@ export function Dashboard({
             : "Trigger instant webpage connection audits, locate double duplicate profiles, and optimize tags with high-performance automated tools."}
         </p>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3 mt-5" id="maintenance_actions_row">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 mt-5" id="maintenance_actions_row">
           {/* Action 1: Link diagnostics */}
           <button
             id="btn_run_website_audit"
@@ -219,12 +345,47 @@ export function Dashboard({
               <h4 className="font-bold text-xs text-gray-900 dark:text-white font-sans">{t("auditTool")}</h4>
               <p className="text-[10px] text-gray-400 font-sans mt-0.5">{t("auditToolDesc")}</p>
             </div>
-            <div className="p-2 bg-rose-50 dark:bg-rose-950/20 text-rose-600 rounded-lg shrink-0">
+            <div className="p-2 bg-amber-50 dark:bg-amber-950/20 text-amber-600 rounded-lg shrink-0">
               <AlertTriangle className={`h-4 w-4 ${auditing ? "animate-spin" : ""}`} />
             </div>
           </button>
 
-          {/* Action 2: Duplicate merging */}
+          {/* Action 2: Clean broken links */}
+          {onDeleteBrokenBookmarks && (
+            <button
+              id="btn_clean_broken_links_tool"
+              type="button"
+              disabled={auditing || deletingBroken}
+              onClick={() => {
+                if (brokenLinksCount > 0) {
+                  setConfirmDeleteBroken(true);
+                } else {
+                  handleAuditRun();
+                }
+              }}
+              className="flex items-center justify-between p-4 rounded-xl border border-rose-100 dark:border-rose-900/40 bg-rose-50/25 dark:bg-rose-950/10 hover:bg-rose-50/60 dark:hover:bg-rose-950/25 cursor-pointer text-right transition"
+            >
+              <div className="min-w-0 pr-2">
+                <h4 className="font-bold text-xs text-rose-700 dark:text-rose-400 font-sans">
+                  {language === "ar" ? "حذف الروابط المكسورة" : "Delete Broken Links"}
+                </h4>
+                <p className="text-[10px] text-gray-500 font-sans mt-0.5">
+                  {brokenLinksCount > 0
+                    ? (language === "ar"
+                        ? `يوجد ${brokenLinksCount} روابط مكسورة جاهزة للحذف`
+                        : `${brokenLinksCount} broken links ready to delete`)
+                    : (language === "ar"
+                        ? "افحص الروابط واكتشف أي رابط بايظ لحذفه"
+                        : "Scan URLs and clear any unreachable link")}
+                </p>
+              </div>
+              <div className="p-2 bg-rose-600 text-white rounded-lg shrink-0">
+                <Trash2 className="h-4 w-4" />
+              </div>
+            </button>
+          )}
+
+          {/* Action 3: Duplicate merging */}
           <button
             id="btn_run_duplicate_merge"
             onClick={handleMergeRun}
@@ -240,7 +401,7 @@ export function Dashboard({
             </div>
           </button>
 
-          {/* Action 3: Quick smart insert */}
+          {/* Action 4: Quick smart insert */}
           <button
             id="btn_add_smart_bookmark_shortcut"
             onClick={onAddBookmark}

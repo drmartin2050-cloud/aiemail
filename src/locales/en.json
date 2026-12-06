@@ -37,10 +37,10 @@
   "priorityMedium": "Medium Standard Priority",
   "priorityLow": "Low Routine Priority",
   "aiAutoFill": "AI Automatic Metadata Extraction",
-  "aiChatTitle": "Gemini-3.5 Active Smart Assistant",
-  "aiWelcome": "Greetings! I'm your semantic portfolio supervisor. Query any archived bookmark or contact directory to extract summaries, map tags, or trigger automated folder merging.",
+  "aiChatTitle": "Groq AI Smart Assistant",
+  "aiWelcome": "Greetings! I'm your semantic portfolio supervisor powered by Groq. Query any archived bookmark or contact directory to extract summaries, map tags, or trigger automated folder merging.",
   "aiExample": "Could you help identify and merge double duplicate contacts?",
-  "askAi": "Consult Gemini about your archived assets...",
+  "askAi": "Consult Groq AI about your archived assets...",
   "searchPlaceholder": "Search databases with semantic language query queries...",
   "searchToggleAi": "AI Smart Assistant Search (Semantic)",
   "all": "Exhaustive View All",
@@ -66,6 +66,6 @@
   "exportBackup": "Export Complete JSON Package",
   "importBackup": "Upload & Restore JSON Backup",
   "noFolder": "No active elements recorded yet",
-  "aiError": "Error: Synapse communication failure with Gemini. Reculer to offline fallbacks.",
+  "aiError": "Failed to connect to Groq AI. Please add an active Groq key in the Tokens & API Keys Vault or configure GROQ_API_KEY on the server.",
   "searchHelper": "Listing results matching query parameters:"
 }

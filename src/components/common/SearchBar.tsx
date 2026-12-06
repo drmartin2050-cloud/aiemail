@@ -76,7 +76,7 @@ export function SearchBar({ bookmarks, emails, onSearchResults }: SearchBarProps
         onSearchResults(mergedBIds, mergedEIds, query);
       } catch (err: any) {
         if (!cancelled) {
-          setAiSearchError(err?.message || (language === "ar" ? "تعذر البحث الدلالي عبر Gemini." : "Semantic AI search unavailable."));
+          setAiSearchError(err?.message || (language === "ar" ? "تعذر البحث الدلالي عبر Groq AI." : "Semantic Groq AI search unavailable."));
         }
       } finally {
         if (!cancelled) {

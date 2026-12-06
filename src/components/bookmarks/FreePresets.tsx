@@ -98,11 +98,11 @@ export function FreePresets({ bookmarks, onAddPresetBookmark }: FreePresetsProps
       const ping = await fetchTelemetryPing();
       const mapTarget = (targetId: string) => ping.targets.find((item) => item.id === targetId);
 
-      const googleAi = mapTarget("google-ai");
+      const groq = mapTarget("groq");
       const canva = mapTarget("canva-studio");
       const firebase = mapTarget("firebase");
       const openai = mapTarget("openai");
-      const groq = mapTarget("groq");
+      const github = mapTarget("github");
       const huggingface = mapTarget("huggingface");
 
       const formatTargetStatus = (
@@ -137,15 +137,15 @@ export function FreePresets({ bookmarks, onAddPresetBookmark }: FreePresetsProps
       };
 
       const results: Record<string, { status: "success" | "warning" | "error"; textAr: string; textEn: string; codeCheckStatus: string }> = {
-        "google-ai": formatTargetStatus(
-          googleAi,
-          ping.geminiConfigured
-            ? "مفتاح GEMINI_API_KEY مفعّل وجاهز على الخادم."
-            : "مفتاح GEMINI_API_KEY غير مضبوط في بيئة الخادم.",
-          ping.geminiConfigured
-            ? "Server GEMINI_API_KEY is configured and active."
-            : "Server GEMINI_API_KEY is missing in environment.",
-          !ping.geminiConfigured
+        "groq-console": formatTargetStatus(
+          groq,
+          ping.groqConfigured
+            ? "مفتاح Groq مفعّل وجاهز لتشغيل الذكاء الاصطناعي بالتطبيق."
+            : "مفتاح Groq غير مضبوط — أضف GROQ_API_KEY أو فعّل مفتاحاً من سجل التوكينات.",
+          ping.groqConfigured
+            ? "Groq API key is configured and active."
+            : "Groq key missing — set GROQ_API_KEY or activate one in the Tokens Vault.",
+          !ping.groqConfigured
         ),
         "canva-studio": formatTargetStatus(
           canva,
@@ -162,10 +162,10 @@ export function FreePresets({ bookmarks, onAddPresetBookmark }: FreePresetsProps
           "يتطلب رمز مصادقة OpenAI عند استخدام خدماتهم مباشرة.",
           "Requires an OpenAI Bearer key if invoked directly."
         ),
-        "groq-console": formatTargetStatus(
-          groq,
-          "يتطلب رمز Groq Console للاتصال المباشر.",
-          "Requires a Groq API key for direct inference."
+        "github-api": formatTargetStatus(
+          github,
+          "واجهة GitHub API متصلة ويمكن اختبار توكنات PAT من سجل التوكينات.",
+          "GitHub API reachable; verify PAT tokens inside the Tokens Vault."
         ),
         "huggingface-spaces": formatTargetStatus(
           huggingface,
@@ -1136,29 +1136,20 @@ export function FreePresets({ bookmarks, onAddPresetBookmark }: FreePresetsProps
       {/* API KEYS, FREE PROXIES & CONNECTION DIAGNOSTICS CENTER */}
       {(() => {
         const resultsDataMap: Record<string, { title: string; icon: React.ReactNode; keyLabelAr: string; keyLabelEn: string; keyLink: string; bypassScript: string }> = {
-          "google-ai": {
-            title: "Google AI Studio",
-            icon: <Cpu className="h-4 w-4 text-indigo-505" />,
-            keyLabelAr: "مفتاح ترخيص Google Gemini API المجاني",
-            keyLabelEn: "Free Google Gemini API Token Key",
-            keyLink: "https://aistudio.google.com/app/apikey",
-            bypassScript: `// Google Gemini API Regional Tunnel Proxy Hook
-const { GoogleGenAI } = require("@google/genai");
-
-// Setup secure free client proxy or local variables to route calls
-const ai = new GoogleGenAI({
-  apiKey: process.env.GEMINI_API_KEY || "YOUR_GENERATED_API_KEY",
-  // Note: If you reside in blocked region, map public DNS or reverse proxies:
-  baseUrl: "https://generativelanguage.googleapis.com"
+          "github-api": {
+            title: "GitHub API & Tokens",
+            icon: <Code className="h-4 w-4 text-indigo-505" />,
+            keyLabelAr: "رمز وصول GitHub Personal Access Token",
+            keyLabelEn: "GitHub Personal Access Token (PAT)",
+            keyLink: "https://github.com/settings/tokens",
+            bypassScript: `// Verify GitHub Personal Access Token via REST API
+const res = await fetch("https://api.github.com/user", {
+  headers: {
+    Authorization: "Bearer " + process.env.GITHUB_TOKEN,
+    "User-Agent": "Smart-Manager"
+  }
 });
-
-async function askGemini(prompt) {
-  const response = await ai.models.generateContent({
-    model: "gemini-2.5-flash",
-    contents: prompt
-  });
-  console.log("Response:", response.text);
-}`
+const profile = await res.json();`
           },
           "canva-studio": {
             title: "Canva Design Studio",

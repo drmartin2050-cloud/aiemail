@@ -13,6 +13,7 @@ interface SettingsProps {
   folders?: any[];
   tags?: any[];
   prompts?: any[];
+  tokens?: any[];
   onImportBookmarksHTML: (htmlText: string) => Promise<number>;
   onImportJSON: (jsonText: string) => Promise<boolean>;
   onRefresh: () => Promise<void>;
@@ -24,6 +25,7 @@ export function Settings({
   folders,
   tags,
   prompts,
+  tokens,
   onImportBookmarksHTML,
   onImportJSON,
   onRefresh
@@ -54,7 +56,8 @@ export function Settings({
         emails: emails ?? readLocal("sm_emails"),
         folders: folders ?? readLocal("sm_folders"),
         tags: tags ?? readLocal("sm_tags"),
-        prompts: prompts ?? readLocal("sm_ai_prompts")
+        prompts: prompts ?? readLocal("sm_ai_prompts"),
+        tokens: tokens ?? readLocal("sm_api_tokens")
       };
 
       const stringifiedBlob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });

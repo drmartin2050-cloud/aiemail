@@ -91,13 +91,13 @@ const DEPLOY_GUIDES = [
       "ارفع مشروعك إلى مستودع GitHub.",
       "ادخل إلى vercel.com واختر Import Project.",
       "اضبط أمر البناء على npm run build ومجلد الخرج على dist.",
-      "أضف متغيرات البيئة مثل GEMINI_API_KEY من إعدادات Vercel."
+      "أضف متغيرات البيئة مثل GROQ_API_KEY من إعدادات Vercel."
     ],
     stepsEn: [
       "Push your project to a GitHub repository.",
       "Open vercel.com and choose Import Project.",
       "Set Build Command to npm run build and Output Directory to dist.",
-      "Add environment variables like GEMINI_API_KEY in Project Settings."
+      "Add environment variables like GROQ_API_KEY in Project Settings."
     ],
     cli: "npm run build && npx vercel --prod"
   },
@@ -107,13 +107,13 @@ const DEPLOY_GUIDES = [
       "أنشئ Web Service جديدة مرتبطة بمستودع GitHub.",
       "Build Command: npm install && npm run build",
       "Start Command: npm start (يعمل عبر server.ts على البورت المحدد).",
-      "أضف متغيرات البيئة المطلوبة ثم اضغط Deploy."
+      "أضف متغيرات البيئة مثل GROQ_API_KEY ثم اضغط Deploy."
     ],
     stepsEn: [
       "Create a new Web Service connected to your GitHub repo.",
       "Build Command: npm install && npm run build",
       "Start Command: npm start (runs server.ts).",
-      "Set GEMINI_API_KEY and other env vars, then click Deploy."
+      "Set GROQ_API_KEY and other env vars, then click Deploy."
     ],
     cli: "npm install && npm run build && npm start"
   },
@@ -448,8 +448,8 @@ export function DeploymentAndLanding({
             </h2>
             <p className="text-sm text-gray-600 dark:text-gray-300 leading-relaxed">
               {isAr
-                ? "جميع الأدوات في التطبيق متصلة فعلياً بالخادم: تحليل المواقع عبر Gemini 2.5 Flash، فحص DNS MX للبريد، فحص HTTP الفعلي للروابط المعطلة، ومزامنة Firestore."
-                : "Every module runs live against real services: Gemini 2.5 Flash URL/search/chat tools, DNS MX verification, live HTTP link checking, Mail.tm/GuerrillaMail proxies, and Firestore sync."}
+                ? "جميع الأدوات في التطبيق متصلة فعلياً بالخادم: تحليل المواقع والبحث والدردشة عبر Groq (نماذج GPT-OSS 120B / 20B و Qwen 3 المجانية مع تبديل تلقائي)، فحص DNS MX للبريد، فحص HTTP الفعلي للروابط المعطلة، سجل التوكينات ومفاتيح API، ومزامنة Firestore."
+                : "Every module runs live against real services: Groq (GPT-OSS 120B / 20B & Qwen 3 free models with auto-fallback) URL/search/chat tools, live Token Vault verification, DNS MX checks, HTTP link checking, Mail.tm/GuerrillaMail proxies, and Firestore sync."}
             </p>
           </div>
 
@@ -509,7 +509,8 @@ export function DeploymentAndLanding({
             <div className="p-4 rounded-xl bg-gray-50 dark:bg-gray-800/50 border border-gray-200 dark:border-gray-700 space-y-2">
               <p className="font-bold text-emerald-600 dark:text-emerald-400">Backend (Express + Node.js on Port 3000)</p>
               <ul className="space-y-1 text-gray-600 dark:text-gray-300 list-disc list-inside">
-                <li>Google Gemini 2.5 Flash SDK (@google/genai)</li>
+                <li>Groq Cloud API (GPT-OSS 120B, GPT-OSS 20B, Llama 4 Scout & Qwen 3 with Auto-Fallback)</li>
+                <li>Live Multi-Provider Token Verification (/api/tokens/verify)</li>
                 <li>DNS MX email domain resolver (dns/promises)</li>
                 <li>SSRF-guarded HTTP link reachability auditor (/api/check-urls)</li>
                 <li>Mail.tm & GuerrillaMail secure API proxies</li>

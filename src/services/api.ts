@@ -25,16 +25,33 @@ export interface EmailVerificationResult {
   nameHeuristic?: string;
 }
 
+function getAiHeaders(): Record<string, string> {
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  try {
+    const activeGroq = localStorage.getItem("sm_active_groq_token")?.trim();
+    if (activeGroq) {
+      headers["x-groq-api-key"] = activeGroq;
+    }
+    const activeModel = localStorage.getItem("sm_active_groq_model")?.trim();
+    if (activeModel) {
+      headers["x-groq-model"] = activeModel;
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  return headers;
+}
+
 export class AIService {
   static async analyzeUrl(
     url: string,
     language: string = "ar"
   ): Promise<{ title: string; description: string; category: CategoryType; tags: string[]; faviconUrl: string }> {
     const response = await trackedFetch(
-      "/api/gemini/analyze-url",
+      "/api/ai/analyze-url",
       {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: getAiHeaders(),
         body: JSON.stringify({ url, language })
       },
       "ai"
@@ -48,7 +65,7 @@ export class AIService {
 
   static async verifyEmail(email: string): Promise<EmailVerificationResult> {
     const response = await trackedFetch(
-      "/api/gemini/verify-email",
+      "/api/ai/verify-email",
       {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -70,10 +87,10 @@ export class AIService {
     language: string = "ar"
   ): Promise<{ bookmarkIds: string[]; emailIds: string[] }> {
     const response = await trackedFetch(
-      "/api/gemini/natural-search",
+      "/api/ai/natural-search",
       {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: getAiHeaders(),
         body: JSON.stringify({ query, bookmarks, emails, language })
       },
       "ai"
@@ -93,13 +110,13 @@ export class AIService {
     bookmarks: Bookmark[],
     emails: EmailContact[],
     language: string = "ar",
-    model: string = "gemini"
-  ): Promise<{ text: string; action?: string; payload?: any }> {
+    model: string = "auto"
+  ): Promise<{ text: string; action?: string; payload?: any; modelUsed?: string }> {
     const response = await trackedFetch(
-      "/api/gemini/chat",
+      "/api/ai/chat",
       {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: getAiHeaders(),
         body: JSON.stringify({ messages, bookmarks, emails, language, model })
       },
       "ai"
@@ -117,10 +134,10 @@ export class AIService {
     language: string = "ar"
   ): Promise<{ diagnosis: string; suggestions: { url: string; label: string }[] }> {
     const response = await trackedFetch(
-      "/api/gemini/fix-broken-url",
+      "/api/ai/fix-broken-url",
       {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: getAiHeaders(),
         body: JSON.stringify({ url, title, language })
       },
       "ai"
@@ -134,10 +151,10 @@ export class AIService {
 
   static async translateText(text: string): Promise<string> {
     const response = await trackedFetch(
-      "/api/gemini/translate",
+      "/api/ai/translate",
       {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: getAiHeaders(),
         body: JSON.stringify({ text })
       },
       "ai"
@@ -147,5 +164,46 @@ export class AIService {
       throw new Error(data?.error || `Translation failed (${response.status})`);
     }
     return data.translatedText || "";
+  }
+
+  static async verifyApiToken(payload: {
+    provider: string;
+    tokenValue: string;
+    baseUrl?: string;
+  }): Promise<{ valid: boolean; status: number | null; detail: string; checkedAt?: string }> {
+    const response = await trackedFetch(
+      "/api/tokens/verify",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload)
+      },
+      "audit"
+    );
+    const data = await response.json().catch(() => ({}));
+    return {
+      valid: Boolean(data?.valid),
+      status: typeof data?.status === "number" ? data.status : null,
+      detail: data?.detail || (response.ok ? "OK" : `HTTP ${response.status}`),
+      checkedAt: data?.checkedAt
+    };
+  }
+
+  static async fetchGroqModels(customApiKey?: string): Promise<{ live: boolean; defaultModel: string; models: string[] }> {
+    const headers = getAiHeaders();
+    if (customApiKey?.trim()) {
+      headers["x-groq-api-key"] = customApiKey.trim();
+    }
+    const response = await trackedFetch(
+      "/api/ai/models",
+      { method: "GET", headers },
+      "ai"
+    );
+    const data = await response.json().catch(() => ({}));
+    return {
+      live: Boolean(data?.live),
+      defaultModel: String(data?.defaultModel || "openai/gpt-oss-120b"),
+      models: Array.isArray(data?.models) ? data.models : []
+    };
   }
 }

@@ -18,6 +18,7 @@ interface DatabaseBackup {
   folders: any[];
   tags: any[];
   prompts: any[];
+  tokens: any[];
   ssoEmailsList: any[];
   trashBookmarks: any[];
   trashEmails: any[];
@@ -29,6 +30,7 @@ interface AutomatedBackupPromptProps {
   folders?: any[];
   tags?: any[];
   prompts?: any[];
+  tokens?: any[];
   trashBookmarks?: any[];
   trashEmails?: any[];
 }
@@ -39,6 +41,7 @@ export function AutomatedBackupPrompt({
   folders,
   tags,
   prompts,
+  tokens,
   trashBookmarks,
   trashEmails
 }: AutomatedBackupPromptProps) {
@@ -52,6 +55,7 @@ export function AutomatedBackupPrompt({
     foldersCount: 0,
     tagsCount: 0,
     promptsCount: 0,
+    tokensCount: 0,
     ssoEmailsCount: 0,
   });
 
@@ -74,6 +78,7 @@ export function AutomatedBackupPrompt({
       const fCount = folders ? folders.length : readLocal("sm_folders").length;
       const tCount = tags ? tags.length : readLocal("sm_tags").length;
       const pCount = prompts ? prompts.length : readLocal("sm_ai_prompts").length;
+      const tokCount = tokens ? tokens.length : readLocal("sm_api_tokens").length;
       const ssoCount = readLocal("sm_sso_emails_list").length;
 
       setStats({
@@ -82,6 +87,7 @@ export function AutomatedBackupPrompt({
         foldersCount: fCount,
         tagsCount: tCount,
         promptsCount: pCount,
+        tokensCount: tokCount,
         ssoEmailsCount: ssoCount,
       });
 
@@ -104,7 +110,7 @@ export function AutomatedBackupPrompt({
     checkBackupSchedule();
     const interval = setInterval(checkBackupSchedule, 60000);
     return () => clearInterval(interval);
-  }, [bookmarks, emails, folders, tags, prompts]);
+  }, [bookmarks, emails, folders, tags, prompts, tokens]);
 
   // 2. Download compiler trigger
   const triggerDownloadAction = () => {
@@ -114,6 +120,7 @@ export function AutomatedBackupPrompt({
       const fData = folders ?? readLocal("sm_folders");
       const tData = tags ?? readLocal("sm_tags");
       const pData = prompts ?? readLocal("sm_ai_prompts");
+      const tokData = tokens ?? readLocal("sm_api_tokens");
       const ssoData = readLocal("sm_sso_emails_list");
       const tbData = trashBookmarks ?? readLocal("sm_trash_bookmarks");
       const teData = trashEmails ?? readLocal("sm_trash_emails");
@@ -126,6 +133,7 @@ export function AutomatedBackupPrompt({
         folders: fData,
         tags: tData,
         prompts: pData,
+        tokens: tokData,
         ssoEmailsList: ssoData,
         trashBookmarks: tbData,
         trashEmails: teData,
@@ -217,9 +225,13 @@ export function AutomatedBackupPrompt({
               <span className="text-gray-400">{isAr ? "الكلمات المفتاحية" : "Tags"}:</span>
               <span className="font-bold text-gray-800 dark:text-white">{stats.tagsCount}</span>
             </div>
-            <div className="flex items-center justify-between p-2 bg-white dark:bg-gray-900 rounded-lg border border-gray-100 dark:border-gray-850 col-span-2">
-              <span className="text-gray-400">{isAr ? "بوابات الدخول السريع (SSO)" : "SSO Gateways Saved"}:</span>
-              <span className="font-bold text-indigo-600 dark:text-indigo-400">{stats.ssoEmailsCount} {isAr ? "حساباً" : "Addresses"}</span>
+            <div className="flex items-center justify-between p-2 bg-white dark:bg-gray-900 rounded-lg border border-gray-100 dark:border-gray-850">
+              <span className="text-gray-400">{isAr ? "بوابات الدخول (SSO)" : "SSO Gateways"}:</span>
+              <span className="font-bold text-indigo-600 dark:text-indigo-400">{stats.ssoEmailsCount}</span>
+            </div>
+            <div className="flex items-center justify-between p-2 bg-white dark:bg-gray-900 rounded-lg border border-gray-100 dark:border-gray-850">
+              <span className="text-gray-400">{isAr ? "التوكينات ومفاتيح API" : "API Tokens Vault"}:</span>
+              <span className="font-bold text-amber-600 dark:text-amber-400">{stats.tokensCount}</span>
             </div>
           </div>
 

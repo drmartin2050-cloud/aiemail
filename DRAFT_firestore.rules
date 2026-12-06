@@ -125,6 +125,27 @@ service cloud.firestore {
              data.createdAt is string && data.createdAt.size() <= 100;
     }
 
+    function isValidApiToken(data) {
+      return data.keys().hasAll(['id', 'userId', 'name', 'provider', 'tokenValue', 'environment', 'isActive', 'favorite', 'createdAt', 'updatedAt']) &&
+             data.keys().hasOnly(['id', 'userId', 'name', 'provider', 'tokenValue', 'baseUrl', 'model', 'environment', 'notes', 'isActive', 'favorite', 'lastVerifiedAt', 'verifiedStatus', 'verifiedDetail', 'createdAt', 'updatedAt']) &&
+             data.id is string && data.id.size() <= 128 &&
+             data.userId is string && data.userId.size() <= 128 &&
+             data.name is string && data.name.size() <= 200 &&
+             data.provider is string && (data.provider == 'groq' || data.provider == 'openai' || data.provider == 'anthropic' || data.provider == 'huggingface' || data.provider == 'github' || data.provider == 'firebase' || data.provider == 'custom') &&
+             data.tokenValue is string && data.tokenValue.size() <= 4096 &&
+             data.environment is string && (data.environment == 'production' || data.environment == 'development' || data.environment == 'testing') &&
+             data.isActive is bool &&
+             data.favorite is bool &&
+             data.createdAt is string && data.createdAt.size() <= 100 &&
+             data.updatedAt is string && data.updatedAt.size() <= 100 &&
+             (!data.keys().hasAny(['baseUrl']) || (data.baseUrl is string && data.baseUrl.size() <= 2048)) &&
+             (!data.keys().hasAny(['model']) || (data.model is string && data.model.size() <= 256)) &&
+             (!data.keys().hasAny(['notes']) || (data.notes is string && data.notes.size() <= 4096)) &&
+             (!data.keys().hasAny(['lastVerifiedAt']) || (data.lastVerifiedAt is string && data.lastVerifiedAt.size() <= 100)) &&
+             (!data.keys().hasAny(['verifiedStatus']) || (data.verifiedStatus is string && (data.verifiedStatus == 'valid' || data.verifiedStatus == 'invalid' || data.verifiedStatus == 'untested'))) &&
+             (!data.keys().hasAny(['verifiedDetail']) || (data.verifiedDetail is string && data.verifiedDetail.size() <= 512));
+    }
+
     match /users/{userId} {
       allow get: if isOwner(userId);
       allow create: if isOwner(userId) && isUserVerified() && isValidUser(incoming()) && incoming().id == userId;
@@ -171,6 +192,13 @@ service cloud.firestore {
         allow create: if isOwner(userId) && isUserVerified() && isValidAIPrompt(incoming()) && incoming().id == promptId && isValidId(promptId);
         allow update: if isOwner(userId) && isUserVerified() && isValidAIPrompt(incoming()) && incoming().id == existing().id && incoming().createdAt == existing().createdAt && isValidId(promptId);
         allow delete: if isOwner(userId) && isUserVerified() && isValidId(promptId);
+      }
+
+      match /tokens/{tokenId} {
+        allow get, list: if isOwner(userId) && isUserVerified();
+        allow create: if isOwner(userId) && isUserVerified() && isValidApiToken(incoming()) && incoming().id == tokenId && incoming().userId == userId && isValidId(tokenId);
+        allow update: if isOwner(userId) && isUserVerified() && isValidApiToken(incoming()) && incoming().id == existing().id && incoming().userId == existing().userId && incoming().createdAt == existing().createdAt && incoming().userId == userId && isValidId(tokenId);
+        allow delete: if isOwner(userId) && isUserVerified() && isValidId(tokenId);
       }
     }
   }

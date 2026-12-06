@@ -127,20 +127,37 @@ export function BookmarkCard({
             <AlertTriangle className="h-4 w-4 shrink-0 text-rose-500" />
             <span>{t("brokenLinkBanner")}</span>
           </div>
-          <button
-            id={`btn_smart_fix_${bookmark.id}`}
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              if (onSmartFix) {
-                onSmartFix(bookmark);
-              }
-            }}
-            className="px-2.5 py-1 rounded bg-rose-600 hover:bg-rose-700 dark:bg-rose-500/20 dark:hover:bg-rose-500/35 text-white dark:text-rose-300 font-sans font-bold flex items-center gap-1 transition cursor-pointer self-start sm:self-auto shrink-0"
-          >
-            <Sparkles className="h-3 w-3" />
-            <span>{language === "ar" ? "أصلح بالذكاء الاصطناعي" : "AI Smart Repair"}</span>
-          </button>
+          <div className="flex items-center gap-1.5 flex-wrap self-start sm:self-auto shrink-0">
+            <button
+              id={`btn_smart_fix_${bookmark.id}`}
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                if (onSmartFix) {
+                  onSmartFix(bookmark);
+                }
+              }}
+              className="px-2.5 py-1 rounded bg-indigo-600 hover:bg-indigo-700 text-white font-sans font-bold flex items-center gap-1 transition cursor-pointer shrink-0"
+            >
+              <Sparkles className="h-3 w-3" />
+              <span>{language === "ar" ? "أصلح بالذكاء الاصطناعي" : "AI Smart Repair"}</span>
+            </button>
+            {onDelete && (
+              <button
+                id={`btn_banner_delete_broken_${bookmark.id}`}
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onDelete(bookmark.id);
+                }}
+                className="px-2.5 py-1 rounded bg-rose-600 hover:bg-rose-700 text-white font-sans font-bold flex items-center gap-1 transition cursor-pointer shrink-0"
+                title={language === "ar" ? "حذف الرابط المكسور" : "Delete broken link"}
+              >
+                <Trash2 className="h-3 w-3" />
+                <span>{language === "ar" ? "حذف الرابط" : "Delete"}</span>
+              </button>
+            )}
+          </div>
         </div>
       )}
 

@@ -83,8 +83,39 @@ export interface AIPrompt {
   titleAr: string;
   titleEn: string;
   promptText: string;
-  targetProvider: string; // 'gemini' | 'chatgpt' | 'groq' | 'claude' etc.
+  targetProvider: string; // 'groq' | 'chatgpt' | 'openai' | 'claude' etc.
   categoryAr: string;
   categoryEn: string;
   createdAt: string;
+}
+
+export type ApiTokenProvider =
+  | "groq"
+  | "openai"
+  | "anthropic"
+  | "huggingface"
+  | "github"
+  | "firebase"
+  | "supabase"
+  | "custom";
+
+export type ApiTokenEnvironment = "production" | "development" | "testing";
+
+export interface ApiToken {
+  id: string;
+  userId: string;
+  name: string;
+  provider: ApiTokenProvider;
+  tokenValue: string;
+  baseUrl?: string;
+  model?: string;
+  environment: ApiTokenEnvironment;
+  notes?: string;
+  isActive: boolean;
+  favorite: boolean;
+  lastVerifiedAt?: string;
+  verifiedStatus?: "valid" | "invalid" | "untested";
+  verifiedDetail?: string;
+  createdAt: string;
+  updatedAt: string;
 }

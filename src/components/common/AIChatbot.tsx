@@ -16,6 +16,8 @@ interface AIChatbotProps {
   mergeDuplicates: () => Promise<{ mergedBookmarks: number; mergedEmails: number }>;
   onSaveBookmark?: (b: any) => Promise<any>;
   onSaveEmail?: (e: any) => Promise<any>;
+  onScanAndDeleteBroken?: (permanent?: boolean) => Promise<{ scanned: number; deleted: number }>;
+  auditAllSavedWebsites?: () => Promise<number>;
 }
 
 export function AIChatbot({ 
@@ -24,14 +26,19 @@ export function AIChatbot({
   refreshAll, 
   mergeDuplicates,
   onSaveBookmark,
-  onSaveEmail
+  onSaveEmail,
+  onScanAndDeleteBroken,
+  auditAllSavedWebsites
 }: AIChatbotProps) {
   const { t, language } = useLanguage();
   const [isOpen, setIsOpen] = useState(false);
   const [selectedModel, setSelectedModel] = useState<string>(() => {
     const saved = localStorage.getItem("sm_preferred_ai_model");
-    return saved === "gemini-concise" ? "gemini-concise" : "gemini";
+    if (!saved || saved === "groq-70b") return "auto";
+    if (saved === "gemini-concise") return "gpt-oss-20b";
+    return saved;
   });
+  const [lastModelUsed, setLastModelUsed] = useState<string | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [inputMsg, setInputMsg] = useState("");
   const [loading, setLoading] = useState(false);
@@ -84,6 +91,9 @@ export function AIChatbot({
       }));
 
       const reply = await AIService.sendChatMessage(apiMessages, bookmarks, emails, language, selectedModel);
+      if (reply.modelUsed) {
+        setLastModelUsed(reply.modelUsed);
+      }
 
       const assistantMessage: ChatMessage = {
         id: Math.random().toString(36).substring(3),
@@ -164,13 +174,46 @@ export function AIChatbot({
           createdAt: new Date().toISOString()
         };
         setMessages((prev) => [...prev, actionDoneMessage]);
+      } else if (reply.action === "delete-broken-links" && onScanAndDeleteBroken) {
+        setLoading(true);
+        const permanent = Boolean(reply.payload?.permanent);
+        const result = await onScanAndDeleteBroken(permanent);
+        const actionDoneMessage: ChatMessage = {
+          id: Math.random().toString(36).substring(3),
+          role: "assistant",
+          content: result.deleted > 0
+            ? (language === "ar"
+                ? `✅ تم فحص **${result.scanned}** رابط وحذف **${result.deleted}** من الروابط المكسورة ${permanent ? "نهائياً" : "ونقلها إلى سلة المهملات"}.`
+                : `✅ Scanned **${result.scanned}** bookmarks and deleted **${result.deleted}** broken links ${permanent ? "permanently" : "(moved to Trash)"}.`)
+            : (language === "ar"
+                ? `✅ تم فحص **${result.scanned}** رابط — جميع روابطك تعمل بشكل سليم ولا توجد روابط مكسورة.`
+                : `✅ Scanned **${result.scanned}** bookmarks — all links are reachable with 0 broken links.`),
+          createdAt: new Date().toISOString()
+        };
+        setMessages((prev) => [...prev, actionDoneMessage]);
+      } else if (reply.action === "audit-links" && auditAllSavedWebsites) {
+        setLoading(true);
+        const brokenCount = await auditAllSavedWebsites();
+        const actionDoneMessage: ChatMessage = {
+          id: Math.random().toString(36).substring(3),
+          role: "assistant",
+          content: brokenCount > 0
+            ? (language === "ar"
+                ? `⚠️ اكتمل الفحص الحقيقي: تم رصد **${brokenCount}** رابط مكسور أو لا يستجيب. يمكنك قول "امسح الروابط المكسورة" لحذفها فوراً.`
+                : `⚠️ Live audit completed: Found **${brokenCount}** unreachable links. You can ask me to delete broken links anytime.`)
+            : (language === "ar"
+                ? `✅ اكتمل الفحص الحقيقي: جميع الروابط المحفوظة سليمة (0 رابط مكسور).`
+                : `✅ Live audit completed: All saved links are healthy (0 broken).`),
+          createdAt: new Date().toISOString()
+        };
+        setMessages((prev) => [...prev, actionDoneMessage]);
       }
-    } catch (err) {
+    } catch (err: any) {
       console.error("AI Communication crashed:", err);
       const errMessage: ChatMessage = {
         id: Math.random().toString(36).substring(3),
         role: "assistant",
-        content: t("aiError"),
+        content: err?.message ? `${t("aiError")}\n(${err.message})` : t("aiError"),
         createdAt: new Date().toISOString()
       };
       setMessages((prev) => [...prev, errMessage]);
@@ -210,7 +253,13 @@ export function AIChatbot({
               <div>
                 <h3 className="text-sm font-sans font-extrabold select-none">{t("aiChatTitle")}</h3>
                 <span className="text-[10px] font-semibold text-indigo-200 flex items-center gap-1 select-none">
-                  Model: {selectedModel === "gemini-concise" ? "Gemini 2.5 Flash Concise" : "Gemini 2.5 Flash"}
+                  Model: {lastModelUsed || (
+                    selectedModel === "gpt-oss-20b" ? "openai/gpt-oss-20b" :
+                    selectedModel === "gpt-oss-120b" ? "openai/gpt-oss-120b" :
+                    selectedModel === "qwen3" ? "qwen/qwen3.8-27b" :
+                    selectedModel === "allam-2-7b" ? "allam-2-7b" :
+                    "Auto Free (gpt-oss-120b)"
+                  )}
                 </span>
               </div>
             </div>
@@ -235,21 +284,25 @@ export function AIChatbot({
           </div>
 
           {/* Subheader Model Toggle Selector */}
-          <div className="bg-slate-50 dark:bg-gray-850 px-4 py-2 border-b border-gray-150 dark:border-gray-800/80 flex items-center justify-between text-xs" style={{ direction: language === "ar" ? "rtl" : "ltr" }}>
+          <div className="bg-slate-50 dark:bg-gray-850 px-4 py-2 border-b border-gray-150 dark:border-gray-800/80 flex items-center justify-between gap-2 text-xs" style={{ direction: language === "ar" ? "rtl" : "ltr" }}>
             <span className="text-gray-500 font-sans font-bold text-[10px] shrink-0">
-              {language === "ar" ? "🤖 محرك الذكاء الاصطناعي:" : "🤖 AI Engine:"}
+              {language === "ar" ? "⚡ النموذج المجاني:" : "⚡ Free Model:"}
             </span>
             <select
               value={selectedModel}
               onChange={(e) => {
                 const choice = e.target.value;
                 setSelectedModel(choice);
+                setLastModelUsed(null);
                 localStorage.setItem("sm_preferred_ai_model", choice);
               }}
-              className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 text-[10px] font-sans font-bold rounded-lg px-2 py-1 text-gray-800 dark:text-gray-200 focus:outline-none cursor-pointer focus:ring-1 focus:ring-indigo-500"
+              className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 text-[10px] font-sans font-bold rounded-lg px-2 py-1 text-gray-800 dark:text-gray-200 focus:outline-none cursor-pointer focus:ring-1 focus:ring-indigo-500 max-w-[210px]"
             >
-              <option value="gemini">{language === "ar" ? "Gemini 2.5 Flash (تحليل مفصل)" : "Gemini 2.5 Flash (Standard)"}</option>
-              <option value="gemini-concise">{language === "ar" ? "Gemini 2.5 Flash (إجابات مختصرة)" : "Gemini 2.5 Flash (Concise)"}</option>
+              <option value="auto">{language === "ar" ? "تلقائي ذكي (أفضل نموذج مجاني متاح)" : "Auto Best Free Model (Fallback)"}</option>
+              <option value="gpt-oss-120b">{language === "ar" ? "GPT-OSS 120B (مجاني - الأقوى)" : "GPT-OSS 120B (Free Flagship)"}</option>
+              <option value="gpt-oss-20b">{language === "ar" ? "GPT-OSS 20B (مجاني - فائق السرعة)" : "GPT-OSS 20B (Free Ultra-Fast)"}</option>
+              <option value="qwen3">{language === "ar" ? "Qwen 3.8 27B (مجاني - متعدد المهام)" : "Qwen 3.8 27B (Free Versatile)"}</option>
+              <option value="allam-2-7b">{language === "ar" ? "ALLaM 2 7B (مجاني - داعم للعربية)" : "ALLaM 2 7B (Free Arabic-Tuned)"}</option>
             </select>
           </div>
 
@@ -294,8 +347,8 @@ export function AIChatbot({
                 </div>
                 <span className="text-[10px] text-gray-400 font-sans italic">
                   {language === "ar"
-                    ? "جاري التفكير والتنقيب عبر Gemini 2.5 Flash..."
-                    : "Thinking via Gemini 2.5 Flash..."}
+                    ? "جاري التفكير والمعالجة عبر Groq..."
+                    : "Thinking via Groq AI..."}
                 </span>
               </div>
             )}
