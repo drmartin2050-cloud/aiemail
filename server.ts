@@ -2636,6 +2636,140 @@ app.post("/api/n8n/inbound", async (req: Request, res: Response): Promise<void> 
 });
 
 // ==========================================
+// API ROUTE 11: LIVE WORLD NEWS RSS AGGREGATOR
+// ==========================================
+interface WorldNewsItem {
+  id: string;
+  title: string;
+  url: string;
+  source: string;
+  publishedAt: string;
+}
+
+const WORLD_NEWS_FEEDS: Record<"ar" | "en", { source: string; url: string }[]> = {
+  ar: [
+    { source: "BBC عربي", url: "https://feeds.bbci.co.uk/arabic/rss.xml" },
+    {
+      source: "الجزيرة",
+      url: "https://www.aljazeera.net/aljazeerarss/a7c186be-1baa-4bd4-9d80-a84db769f3ef/73d0e1b4-532f-45ef-b135-bfdff8b8cab9"
+    }
+  ],
+  en: [
+    { source: "BBC World", url: "https://feeds.bbci.co.uk/news/world/rss.xml" },
+    { source: "Al Jazeera", url: "https://www.aljazeera.com/xml/rss/all.xml" },
+    { source: "NPR World", url: "https://feeds.npr.org/1004/rss.xml" }
+  ]
+};
+
+const worldNewsCache = new Map<string, { items: WorldNewsItem[]; updatedAt: string; fetchedAt: number }>();
+
+function decodeXmlEntities(input: string): string {
+  return input
+    .replace(/^<!\[CDATA\[([\s\S]*?)\]\]>$/i, "$1")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;|&apos;/g, "'")
+    .replace(/&#(\d+);/g, (_m, dec) => {
+      const code = Number(dec);
+      return Number.isFinite(code) && code > 0 ? String.fromCharCode(code) : "";
+    })
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function parseRssItems(xml: string, source: string, maxItems: number = 10): WorldNewsItem[] {
+  const items: WorldNewsItem[] = [];
+  const itemMatches = xml.match(/<item\b[\s\S]*?<\/item>/gi) || [];
+
+  for (const block of itemMatches) {
+    if (items.length >= maxItems) break;
+    const titleMatch = block.match(/<title\b[^>]*>([\s\S]*?)<\/title>/i);
+    const linkMatch = block.match(/<link\b[^>]*>([\s\S]*?)<\/link>/i);
+    const pubMatch = block.match(/<pubDate\b[^>]*>([\s\S]*?)<\/pubDate>/i);
+
+    const rawTitle = titleMatch ? decodeXmlEntities(titleMatch[1]) : "";
+    const rawLink = linkMatch ? decodeXmlEntities(linkMatch[1]) : "";
+    if (!rawTitle || !rawLink) continue;
+
+    try {
+      const parsedUrl = new URL(rawLink);
+      if (parsedUrl.protocol !== "http:" && parsedUrl.protocol !== "https:") continue;
+      items.push({
+        id: `${source}-${items.length}-${crypto.createHash("sha1").update(parsedUrl.toString()).digest("hex").slice(0, 8)}`,
+        title: rawTitle,
+        url: parsedUrl.toString(),
+        source,
+        publishedAt: pubMatch ? decodeXmlEntities(pubMatch[1]) : new Date().toISOString()
+      });
+    } catch {
+      continue;
+    }
+  }
+
+  return items;
+}
+
+app.get("/api/news/world", async (req: Request, res: Response): Promise<void> => {
+  const lang = String(req.query.lang || "ar").toLowerCase() === "en" ? "en" : "ar";
+  const forceRefresh = req.query.refresh === "1";
+
+  const cached = worldNewsCache.get(lang);
+  if (!forceRefresh && cached && Date.now() - cached.fetchedAt < 10 * 60 * 1000 && cached.items.length > 0) {
+    res.json({ ok: true, lang, cached: true, updatedAt: cached.updatedAt, items: cached.items });
+    return;
+  }
+
+  const feeds = WORLD_NEWS_FEEDS[lang];
+  const perFeedResults = await Promise.all(
+    feeds.map(async (feed) => {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 7000);
+      try {
+        const resp = await fetch(feed.url, {
+          signal: controller.signal,
+          headers: {
+            "User-Agent": "Mozilla/5.0 (compatible; SmartWorkspaceNews/1.0)",
+            Accept: "application/rss+xml, application/xml, text/xml, */*"
+          }
+        });
+        if (!resp.ok) return [];
+        const xml = await resp.text();
+        return parseRssItems(xml, feed.source, 10);
+      } catch {
+        return [];
+      } finally {
+        clearTimeout(timer);
+      }
+    })
+  );
+
+  // Interleave items cleanly across sources so news ticker is varied
+  const interleaved: WorldNewsItem[] = [];
+  const maxLen = Math.max(0, ...perFeedResults.map((arr) => arr.length));
+  for (let i = 0; i < maxLen; i++) {
+    for (const arr of perFeedResults) {
+      if (arr[i]) interleaved.push(arr[i]);
+    }
+  }
+
+  const updatedAt = new Date().toISOString();
+  if (interleaved.length > 0) {
+    worldNewsCache.set(lang, { items: interleaved, updatedAt, fetchedAt: Date.now() });
+  }
+
+  res.json({
+    ok: interleaved.length > 0,
+    lang,
+    cached: false,
+    updatedAt,
+    items: interleaved
+  });
+});
+
+// ==========================================
 // STATIC ASSETS & VITE MIDDLEWARE INTERPOLATOR
 // ==========================================
 app.all("/api/*", (_req: Request, res: Response) => {

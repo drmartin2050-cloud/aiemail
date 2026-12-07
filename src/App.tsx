@@ -9,6 +9,7 @@ import { LanguageProvider, useLanguage } from "./contexts/LanguageContext";
 import { FirebaseProvider } from "./contexts/FirebaseContext";
 import { useWorkspace } from "./hooks/useWorkspace";
 import { Navbar } from "./components/common/Navbar";
+import { TopNewsTicker } from "./components/common/TopNewsTicker";
 import { Sidebar } from "./components/common/Sidebar";
 import { SearchBar } from "./components/common/SearchBar";
 import { AIChatbot } from "./components/common/AIChatbot";
@@ -439,6 +440,9 @@ function WorkspaceApp() {
   return (
     <div dir={dir} className="min-h-screen bg-gray-50/50 dark:bg-gray-950 text-gray-800 dark:text-gray-100 flex flex-col" id="app_workspace_base">
       
+      {/* Top World News & Eissa Aly Facebook Ticker */}
+      <TopNewsTicker />
+
       {/* Navbar segment */}
       <Navbar bookmarksCount={bookmarks.length} emailsCount={emails.length} />
 
