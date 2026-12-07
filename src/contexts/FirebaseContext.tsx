@@ -48,7 +48,6 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
 
       // Register user schema if first time
       const userRef = doc(db, "users", currentUser.uid);
-      const path = `users/${currentUser.uid}`;
       try {
         const userSnap = await getDoc(userRef);
         if (!userSnap.exists()) {
@@ -59,7 +58,7 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
           });
         }
       } catch (error) {
-        handleFirestoreError(error, OperationType.WRITE, path);
+        console.warn("Firestore user profile sync skipped:", error);
       }
     });
 

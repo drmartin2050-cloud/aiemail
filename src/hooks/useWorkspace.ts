@@ -104,7 +104,7 @@ export function useWorkspace() {
         });
         setBookmarks(list);
       },
-      (error) => handleFirestoreError(error, OperationType.LIST, `users/${uid}/bookmarks`)
+      (error) => console.warn(`Firestore listener (users/${uid}/bookmarks) error:`, error)
     );
 
     const unsubEmails = onSnapshot(
@@ -114,7 +114,7 @@ export function useWorkspace() {
         snapshot.forEach((docSnap) => list.push(docSnap.data() as EmailContact));
         setEmails(list);
       },
-      (error) => handleFirestoreError(error, OperationType.LIST, `users/${uid}/emails`)
+      (error) => console.warn(`Firestore listener (users/${uid}/emails) error:`, error)
     );
 
     const unsubFolders = onSnapshot(
@@ -124,7 +124,7 @@ export function useWorkspace() {
         snapshot.forEach((docSnap) => list.push(docSnap.data() as Folder));
         setFolders(list);
       },
-      (error) => handleFirestoreError(error, OperationType.LIST, `users/${uid}/folders`)
+      (error) => console.warn(`Firestore listener (users/${uid}/folders) error:`, error)
     );
 
     const unsubTags = onSnapshot(
@@ -134,7 +134,7 @@ export function useWorkspace() {
         snapshot.forEach((docSnap) => list.push(docSnap.data() as Tag));
         setTags(list);
       },
-      (error) => handleFirestoreError(error, OperationType.LIST, `users/${uid}/tags`)
+      (error) => console.warn(`Firestore listener (users/${uid}/tags) error:`, error)
     );
 
     const unsubPrompts = onSnapshot(
@@ -144,7 +144,7 @@ export function useWorkspace() {
         snapshot.forEach((docSnap) => list.push(docSnap.data() as AIPrompt));
         setPrompts(list);
       },
-      (error) => handleFirestoreError(error, OperationType.LIST, `users/${uid}/prompts`)
+      (error) => console.warn(`Firestore listener (users/${uid}/prompts) error:`, error)
     );
 
     const unsubTokens = onSnapshot(
@@ -156,7 +156,7 @@ export function useWorkspace() {
         setTokens(list);
         syncActiveGroqTokenCache(list);
       },
-      (error) => handleFirestoreError(error, OperationType.LIST, `users/${uid}/tokens`)
+      (error) => console.warn(`Firestore listener (users/${uid}/tokens) error:`, error)
     );
 
     refreshTrashOnly().finally(() => setLoading(false));
@@ -618,8 +618,9 @@ export function useWorkspace() {
         },
         "audit"
       );
-      if (!res.ok) {
-        throw new Error(`URL audit failed with HTTP ${res.status}`);
+      const ct = res.headers.get("content-type") || "";
+      if (!res.ok || !ct.includes("application/json")) {
+        throw new Error(`URL audit endpoint unavailable (${res.status})`);
       }
       const data = await res.json();
       Object.assign(allResults, data.results || {});

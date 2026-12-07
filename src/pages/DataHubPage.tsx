@@ -195,6 +195,18 @@ export function DataHubPage({
     return headers;
   };
 
+  const parseJsonOrThrow = async (resp: Response, fallbackLabel: string) => {
+    const ct = resp.headers.get("content-type") || "";
+    if (!ct.includes("application/json")) {
+      throw new Error(
+        isAr
+          ? `نقطة الخادم (${fallbackLabel}) غير نشطة على هذه الاستضافة — تأكد من نشر worker.ts على Cloudflare أو تشغيل خادم Node.js.`
+          : `Backend route (${fallbackLabel}) returned non-JSON on this host.`
+      );
+    }
+    return await resp.json();
+  };
+
   const checkSupabaseStatus = useCallback(async () => {
     setBusyAction("sb_status");
     try {
@@ -212,7 +224,7 @@ export function DataHubPage({
         },
         "storage"
       );
-      const data = await resp.json();
+      const data = await parseJsonOrThrow(resp, "/api/supabase/status");
       setSupabaseStatus({
         checked: true,
         connected: Boolean(data.connected),
@@ -256,7 +268,7 @@ export function DataHubPage({
         },
         "storage"
       );
-      const data = await resp.json();
+      const data = await parseJsonOrThrow(resp, "/api/supabase/self-test");
       if (!resp.ok && !data?.results) {
         throw new Error(data?.error || "Supabase self-test failed");
       }
@@ -286,7 +298,7 @@ export function DataHubPage({
   const handleLoadSchemaSql = async () => {
     try {
       const resp = await trackedFetch("/api/supabase/schema-sql", {}, "storage");
-      const data = await resp.json();
+      const data = await parseJsonOrThrow(resp, "/api/supabase/schema-sql");
       setSchemaSql(data.sql || "");
       setSqlModalOpen(true);
     } catch (err: any) {
@@ -347,7 +359,7 @@ export function DataHubPage({
         },
         "storage"
       );
-      const data = await resp.json();
+      const data = await parseJsonOrThrow(resp, "/api/supabase/push");
       if (!resp.ok || !data.ok) {
         const firstErr = data.error || Object.values(data.errors || {})[0] || "Push failed";
         throw new Error(String(firstErr));
@@ -427,7 +439,7 @@ export function DataHubPage({
         },
         "storage"
       );
-      const data = await resp.json();
+      const data = await parseJsonOrThrow(resp, "/api/supabase/pull");
       if (!resp.ok || !data.ok) {
         const firstErr = data.error || Object.values(data.errors || {})[0] || "Pull failed";
         throw new Error(String(firstErr));
@@ -464,7 +476,7 @@ export function DataHubPage({
         },
         "storage"
       );
-      const data = await resp.json();
+      const data = await parseJsonOrThrow(resp, "/api/supabase/pull");
       if (!resp.ok || !data.ok) {
         const firstErr = data.error || Object.values(data.errors || {})[0] || "Failed to fetch tables from Supabase";
         throw new Error(String(firstErr));

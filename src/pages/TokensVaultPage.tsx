@@ -109,8 +109,9 @@ const PROVIDER_META: Record<
   }
 };
 
-function maskSecret(val: string): string {
-  const s = val.trim();
+function maskSecret(val: unknown): string {
+  const s = String(val ?? "").trim();
+  if (!s) return "••••••••";
   if (s.length <= 8) return "••••••••";
   return `${s.slice(0, 4)}••••••••••••${s.slice(-4)}`;
 }
@@ -155,22 +156,29 @@ export function TokensVaultPage({ tokens, onSaveToken, onDeleteToken }: TokensVa
   };
 
   const refreshHealth = async () => {
+    const activeGroq = localStorage.getItem("sm_active_groq_token")?.trim() || "";
     try {
       const headers: Record<string, string> = {};
-      const activeGroq = localStorage.getItem("sm_active_groq_token");
       if (activeGroq) headers["x-groq-api-key"] = activeGroq;
       const res = await trackedFetch("/api/health", { headers }, "system");
-      if (res.ok) {
+      const ct = res.headers.get("content-type") || "";
+      if (res.ok && ct.includes("application/json")) {
         const data = await res.json();
         setServerHealth({
           groqConfigured: Boolean(data.groqConfigured),
           serverEnvConfigured: Boolean(data.serverEnvConfigured),
           defaultModel: data.defaultModel
         });
+        return;
       }
     } catch {
-      // Ignore
+      // Fallback below when backend /api/health is unavailable
     }
+    setServerHealth({
+      groqConfigured: Boolean(activeGroq),
+      serverEnvConfigured: false,
+      defaultModel: "openai/gpt-oss-120b"
+    });
   };
 
   useEffect(() => {
@@ -324,15 +332,16 @@ export function TokensVaultPage({ tokens, onSaveToken, onDeleteToken }: TokensVa
   const validTokensCount = tokens.filter((t) => t.verifiedStatus === "valid").length;
 
   const filteredTokens = tokens.filter((t) => {
-    const matchProvider = providerFilter === "all" || t.provider === providerFilter;
+    const prov = String(t?.provider || "custom").toLowerCase();
+    const matchProvider = providerFilter === "all" || prov === providerFilter;
     const q = searchQuery.trim().toLowerCase();
     const matchQuery =
       !q ||
-      t.name.toLowerCase().includes(q) ||
-      t.provider.toLowerCase().includes(q) ||
-      (t.model || "").toLowerCase().includes(q) ||
-      (t.baseUrl || "").toLowerCase().includes(q) ||
-      (t.notes || "").toLowerCase().includes(q);
+      String(t?.name || "").toLowerCase().includes(q) ||
+      prov.includes(q) ||
+      String(t?.model || "").toLowerCase().includes(q) ||
+      String(t?.baseUrl || "").toLowerCase().includes(q) ||
+      String(t?.notes || "").toLowerCase().includes(q);
     return matchProvider && matchQuery;
   });
 

@@ -14,6 +14,7 @@ import { Sidebar } from "./components/common/Sidebar";
 import { SearchBar } from "./components/common/SearchBar";
 import { AIChatbot } from "./components/common/AIChatbot";
 import { AutomatedBackupPrompt } from "./components/common/AutomatedBackupPrompt";
+import { AppErrorBoundary } from "./components/common/AppErrorBoundary";
 
 // Modals
 import { AddBookmarkModal } from "./components/bookmarks/AddBookmarkModal";
@@ -1026,12 +1027,14 @@ function WorkspaceApp() {
 
 export default function App() {
   return (
-    <FirebaseProvider>
-      <ThemeProvider>
-        <LanguageProvider>
-          <WorkspaceApp />
-        </LanguageProvider>
-      </ThemeProvider>
-    </FirebaseProvider>
+    <AppErrorBoundary>
+      <FirebaseProvider>
+        <ThemeProvider>
+          <LanguageProvider>
+            <WorkspaceApp />
+          </LanguageProvider>
+        </ThemeProvider>
+      </FirebaseProvider>
+    </AppErrorBoundary>
   );
 }

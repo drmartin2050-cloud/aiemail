@@ -137,17 +137,22 @@ export async function trackedFetch(
 
 export async function fetchTelemetryPing(): Promise<TelemetryPingResponse> {
   const headers: Record<string, string> = {};
+  let hasLocalGroq = false;
   try {
     const activeGroq = localStorage.getItem("sm_active_groq_token")?.trim();
     if (activeGroq) {
       headers["x-groq-api-key"] = activeGroq;
+      hasLocalGroq = true;
     }
   } catch {
     // Ignore
   }
   const res = await trackedFetch("/api/telemetry/ping", { method: "GET", headers }, "telemetry");
-  if (!res.ok) {
-    throw new Error(`Telemetry ping failed with HTTP ${res.status}`);
+  const ct = res.headers.get("content-type") || "";
+  if (!res.ok || !ct.includes("application/json")) {
+    throw new Error(
+      `نقطة الخادم /api/telemetry/ping غير نشطة على هذه الاستضافة (${res.status}).${hasLocalGroq ? " (مفتاح Groq الداخلي محفوظ محلياً)" : ""}`
+    );
   }
   return await res.json();
 }
