@@ -5,6 +5,7 @@
 
 @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap');
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
 
 @theme {
   --font-sans: "Inter", "Space Grotesk", ui-sans-serif, system-ui, sans-serif;
@@ -12,8 +13,85 @@
 }
 
 body {
-  transition: background-color 0.3s ease, border-color 0.3s ease;
+  transition: background-color 0.25s ease, color 0.25s ease, border-color 0.25s ease;
   font-family: var(--font-sans);
+}
+
+/* Custom Workspace Color & Eye-Comfort Overrides */
+html[data-sm-custom-theme="true"] body,
+html[data-sm-custom-theme="true"] #app_workspace_base,
+html[data-sm-custom-theme="true"] #app_content_scroller,
+html[data-sm-custom-theme="true"] .bg-gray-50\/50,
+html[data-sm-custom-theme="true"] .dark\:bg-gray-950 {
+  background-color: var(--sm-page-bg);
+  color: var(--sm-text-primary);
+}
+
+html[data-sm-custom-theme="true"] #main_app_sidebar,
+html[data-sm-custom-theme="true"] #main_app_navbar {
+  background-color: var(--sm-sidebar-bg);
+  border-color: var(--sm-border);
+}
+
+html[data-sm-custom-theme="true"] #app_workspace_base .bg-white,
+html[data-sm-custom-theme="true"].dark #app_workspace_base .dark\:bg-gray-900 {
+  background-color: var(--sm-surface-bg);
+}
+
+html[data-sm-custom-theme="true"] #app_workspace_base .bg-gray-50,
+html[data-sm-custom-theme="true"] #app_workspace_base .bg-slate-50,
+html[data-sm-custom-theme="true"].dark #app_workspace_base .dark\:bg-gray-850,
+html[data-sm-custom-theme="true"].dark #app_workspace_base .dark\:bg-gray-800 {
+  background-color: var(--sm-surface-subtle);
+}
+
+html[data-sm-custom-theme="true"] #app_workspace_base .text-gray-900,
+html[data-sm-custom-theme="true"] #app_workspace_base .text-gray-950,
+html[data-sm-custom-theme="true"] #app_workspace_base .text-gray-800,
+html[data-sm-custom-theme="true"].dark #app_workspace_base .dark\:text-white,
+html[data-sm-custom-theme="true"].dark #app_workspace_base .dark\:text-gray-100,
+html[data-sm-custom-theme="true"].dark #app_workspace_base .dark\:text-gray-200 {
+  color: var(--sm-text-primary);
+}
+
+html[data-sm-custom-theme="true"] #app_workspace_base .text-gray-500,
+html[data-sm-custom-theme="true"] #app_workspace_base .text-gray-600,
+html[data-sm-custom-theme="true"] #app_workspace_base .text-gray-400,
+html[data-sm-custom-theme="true"].dark #app_workspace_base .dark\:text-gray-400,
+html[data-sm-custom-theme="true"].dark #app_workspace_base .dark\:text-gray-300 {
+  color: var(--sm-text-muted);
+}
+
+html[data-sm-custom-theme="true"] #app_workspace_base .border-gray-200,
+html[data-sm-custom-theme="true"] #app_workspace_base .border-gray-100,
+html[data-sm-custom-theme="true"] #app_workspace_base .border-gray-150\/40,
+html[data-sm-custom-theme="true"] #app_workspace_base .border-gray-205,
+html[data-sm-custom-theme="true"].dark #app_workspace_base .dark\:border-gray-800,
+html[data-sm-custom-theme="true"].dark #app_workspace_base .dark\:border-gray-700 {
+  border-color: var(--sm-border);
+}
+
+/* Corner Radius Preference */
+html[data-sm-radius="sharp"] #app_workspace_base .rounded-2xl,
+html[data-sm-radius="sharp"] #app_workspace_base .rounded-3xl {
+  border-radius: 0.5rem;
+}
+
+html[data-sm-radius="soft"] #app_workspace_base .rounded-2xl {
+  border-radius: 1.25rem;
+}
+
+/* Eye-Comfort Blue-Light Warmth & Dimming Overlay */
+#sm_eye_comfort_overlay {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 9999;
+  background:
+    linear-gradient(rgba(14, 12, 10, var(--sm-dim-opacity, 0)), rgba(14, 12, 10, var(--sm-dim-opacity, 0))),
+    rgba(255, 166, 64, var(--sm-warmth-opacity, 0));
+  mix-blend-mode: multiply;
+  transition: background 0.2s ease;
 }
 
 /* Custom scrollbar */

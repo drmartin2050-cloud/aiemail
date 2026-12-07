@@ -86,50 +86,36 @@ const FREE_CLOUD_PROVIDERS = [
 
 const DEPLOY_GUIDES = [
   {
-    platform: "Vercel",
+    platform: "Render / Railway (Full-Stack Node/Express — موصى به لكل المزايا)",
     stepsAr: [
       "ارفع مشروعك إلى مستودع GitHub.",
-      "ادخل إلى vercel.com واختر Import Project.",
-      "اضبط أمر البناء على npm run build ومجلد الخرج على dist.",
-      "أضف متغيرات البيئة مثل GROQ_API_KEY من إعدادات Vercel."
+      "أنشئ Web Service جديدة مرتبطة بالمستودع.",
+      "Build Command: npm install && npm run build",
+      "Start Command: npm start (يستخدم PORT التلقائي ويشغل server.ts بكفاءة).",
+      "أضف GROQ_API_KEY في Environment Variables ليشتغل الذكاء للجميع فوراً."
     ],
     stepsEn: [
       "Push your project to a GitHub repository.",
-      "Open vercel.com and choose Import Project.",
-      "Set Build Command to npm run build and Output Directory to dist.",
-      "Add environment variables like GROQ_API_KEY in Project Settings."
-    ],
-    cli: "npm run build && npx vercel --prod"
-  },
-  {
-    platform: "Render (Full-Stack Node/Express)",
-    stepsAr: [
-      "أنشئ Web Service جديدة مرتبطة بمستودع GitHub.",
+      "Create a new Web Service linked to the repo.",
       "Build Command: npm install && npm run build",
-      "Start Command: npm start (يعمل عبر server.ts على البورت المحدد).",
-      "أضف متغيرات البيئة مثل GROQ_API_KEY ثم اضغط Deploy."
-    ],
-    stepsEn: [
-      "Create a new Web Service connected to your GitHub repo.",
-      "Build Command: npm install && npm run build",
-      "Start Command: npm start (runs server.ts).",
-      "Set GROQ_API_KEY and other env vars, then click Deploy."
+      "Start Command: npm start (binds process.env.PORT and runs server.ts).",
+      "Add GROQ_API_KEY in Environment Variables so backend AI routes work immediately."
     ],
     cli: "npm install && npm run build && npm start"
   },
   {
-    platform: "Cloudflare Pages",
+    platform: "Vercel / Cloudflare Pages (Static Frontend)",
     stepsAr: [
-      "اختر Workers & Pages -> Create application -> Connect to Git.",
-      "Build command: npm run build",
-      "Build output directory: dist"
+      "اختر Import Project أو Connect to Git.",
+      "Build command: npm run build | Output directory: dist",
+      "ملاحظة هامة للاستضافات الثابتة: لأن الاستضافة الثابتة لا تشغل server.ts، فعّل مفتاح Groq المجاني داخل صفحة (خزنة التوكينات) بالتطبيق وسيعمل الذكاء الاصطناعي مباشرة من المتصفح."
     ],
     stepsEn: [
-      "Go to Workers & Pages -> Create application -> Connect to Git.",
-      "Build command: npm run build",
-      "Build output directory: dist"
+      "Choose Import Project or Connect to Git.",
+      "Build command: npm run build | Output directory: dist",
+      "Important for static hosts: since server.ts is not running, save & activate a free Groq API key inside the in-app Tokens Vault so AI features run directly."
     ],
-    cli: "npm run build && npx wrangler pages deploy dist"
+    cli: "npm run build && npx vercel --prod"
   }
 ];
 

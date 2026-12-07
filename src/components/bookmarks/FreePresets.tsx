@@ -5,6 +5,8 @@
 
 import React, { useState, useEffect, useMemo } from "react";
 import { useLanguage } from "../../contexts/LanguageContext";
+import { useFirebase } from "../../contexts/FirebaseContext";
+import { loadTempMailVault } from "../../services/tempMail";
 import { Bookmark, CategoryType } from "../../types";
 import { fetchTelemetryPing } from "../../services/telemetry";
 import { 
@@ -17,6 +19,7 @@ import {
 interface PresetItem {
   id: string;
   url: string;
+  loginUrl: string;
   title: string;
   descAr: string;
   descEn: string;
@@ -35,13 +38,23 @@ interface FreePresetsProps {
 
 export function FreePresets({ bookmarks, onAddPresetBookmark }: FreePresetsProps) {
   const { language } = useLanguage();
+  const { user } = useFirebase();
   const isAr = language === "ar";
 
   // Dynamic status states
   const [addingId, setAddingId] = useState<string | null>(null);
   const [successId, setSuccessId] = useState<string | null>(null);
-  const [launchingId, setLaunchingId] = useState<string | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+
+  const liveTempMailAddress = useMemo(() => {
+    try {
+      const vault = loadTempMailVault();
+      const active = vault.accounts.find((a) => a.id === vault.activeAccountId) || vault.accounts[0];
+      return active?.address || "";
+    } catch {
+      return "";
+    }
+  }, []);
 
   // Email List State - holds up to thousands of emails
   const [savedEmails, setSavedEmails] = useState<string[]>(() => {
@@ -65,6 +78,24 @@ export function FreePresets({ bookmarks, onAddPresetBookmark }: FreePresetsProps
     const legacy = localStorage.getItem("sm_sso_email");
     return legacy || "";
   });
+
+  // Auto-populate signed-in Google email or active Temp Mail if no gateway account is active yet
+  useEffect(() => {
+    const fallbackCandidate = (user?.email || liveTempMailAddress || "").trim().toLowerCase();
+    if (!fallbackCandidate) return;
+    setSavedEmails((prev) => {
+      if (prev.includes(fallbackCandidate)) return prev;
+      const next = [fallbackCandidate, ...prev];
+      localStorage.setItem("sm_sso_emails_list", JSON.stringify(next));
+      return next;
+    });
+    setActiveEmail((prev) => {
+      if (prev) return prev;
+      localStorage.setItem("sm_sso_active_email", fallbackCandidate);
+      localStorage.setItem("sm_sso_email", fallbackCandidate);
+      return fallbackCandidate;
+    });
+  }, [user?.email, liveTempMailAddress]);
 
   // Inputs
   const [inputEmail, setInputEmail] = useState("");
@@ -197,6 +228,7 @@ export function FreePresets({ bookmarks, onAddPresetBookmark }: FreePresetsProps
     {
       id: "preset-protonmail",
       url: "https://mail.proton.me",
+      loginUrl: "https://account.proton.me/login",
       title: "Proton Mail (Secure)",
       descAr: "خدمة البريد السويسري الأكثر أماناً وحماية للخصوصية وتشفير البيانات والاتصالات مجاناً.",
       descEn: "Swiss-based ultra secure zero-knowledge encrypted email service protecting your digital identity.",
@@ -204,12 +236,13 @@ export function FreePresets({ bookmarks, onAddPresetBookmark }: FreePresetsProps
       category: CategoryType.TECH,
       colorClass: "from-purple-600/15 to-indigo-600/15 hover:border-purple-500/45 dark:hover:border-purple-500/60 text-purple-600 dark:text-purple-400",
       icon: <ShieldCheck className="h-5 w-5 text-purple-600 dark:text-purple-400" />,
-      ssoGuideAr: "اضغط للحصول على بريد العبور والولوج لـ Proton Mail بتشفير آمن بنقرة واحدة.",
-      ssoGuideEn: "Copies isochrone credential and redirects to Proton Mail secure ingress server."
+      ssoGuideAr: "يفتح صفحة دخول Proton الرسمية فوراً مع نسخ البريد النشط للحافظة للصق الفوري.",
+      ssoGuideEn: "Opens Proton's official login page immediately and copies active email for instant paste."
     },
     {
       id: "preset-gmail",
       url: "https://mail.google.com",
+      loginUrl: "https://accounts.google.com/AccountChooser?continue=https%3A%2F%2Fmail.google.com%2F",
       title: "Google Gmail",
       descAr: "منصة بريد جوجل الأشهر عالمياً والمدعومة بالذكاء الاصطناعي وتصنيف الرسائل فوري النقاء.",
       descEn: "The world's most popular free email client backed by Google cloud and smart spam filters.",
@@ -217,12 +250,13 @@ export function FreePresets({ bookmarks, onAddPresetBookmark }: FreePresetsProps
       category: CategoryType.TECH,
       colorClass: "from-red-500/15 to-blue-500/15 hover:border-red-400/45 dark:hover:border-red-400/60 text-red-600 dark:text-red-400",
       icon: <Mail className="h-5 w-5 text-red-600" />,
-      ssoGuideAr: "بوابة سريعة. ينسخ بريد الدخول النشط ويفتح Gmail لتسجيل الولوج السلس بنقرة واحدة.",
-      ssoGuideEn: "Launches Google Webmail sandbox with active profile copied to your clipboard."
+      ssoGuideAr: "يفتح صفحة اختيار/دخول حساب جوجل مباشرة مع تمرير البريد النشط ونسخه للحافظة.",
+      ssoGuideEn: "Opens Google AccountChooser directly with active email hint and copies email to clipboard."
     },
     {
       id: "preset-outlook",
       url: "https://outlook.live.com",
+      loginUrl: "https://login.live.com/",
       title: "Microsoft Outlook",
       descAr: "بريد مايكروسوفت أوتلوك المجاني المتكامل مع حزمة أوفيس ومحرك الذكاء الاصطناعي كوبايلوت.",
       descEn: "Microsoft's professional webmail offering seamless office Suite integrations and live syncing.",
@@ -230,12 +264,13 @@ export function FreePresets({ bookmarks, onAddPresetBookmark }: FreePresetsProps
       category: CategoryType.TECH,
       colorClass: "from-blue-600/15 to-sky-500/15 hover:border-blue-500/45 dark:hover:border-blue-500/60 text-blue-600 dark:text-blue-400",
       icon: <Globe className="h-5 w-5 text-blue-600" />,
-      ssoGuideAr: "ينسخ بريدك النشط ويفتح بوابة Microsoft لسهولة كتابة البريد وعبور الحساب.",
-      ssoGuideEn: "Auto-copies profile identity and formats Microsoft live account single token setup."
+      ssoGuideAr: "يفتح صفحة تسجيل Microsoft Live مباشرة مع تعبئة تلميح البريد ونسخه للحافظة.",
+      ssoGuideEn: "Opens Microsoft Live login directly with username hint and copies email to clipboard."
     },
     {
       id: "preset-tuta",
       url: "https://app.tuta.com",
+      loginUrl: "https://app.tuta.com/login",
       title: "Tuta Mail (Tutanota)",
       descAr: "خدمة البريد الإلكتروني المشفر والمحمي بالكامل في ألمانيا خيار مثالي للأمان المطلق.",
       descEn: "Hamburg-originated security-first webmail with automatic end-to-end encryption for privacy.",
@@ -243,12 +278,13 @@ export function FreePresets({ bookmarks, onAddPresetBookmark }: FreePresetsProps
       category: CategoryType.TECH,
       colorClass: "from-emerald-600/15 to-teal-600/15 hover:border-emerald-500/45 dark:hover:border-emerald-500/60 text-emerald-600 dark:text-emerald-400",
       icon: <ShieldCheck className="h-5 w-5 text-emerald-600" />,
-      ssoGuideAr: "توصيل آمن، ينسخ بريد التوثيق ويفتح Tuta للولوج الآمن دون تتبع.",
-      ssoGuideEn: "Copies designated gateway profile and transfers to Tuta security panel."
+      ssoGuideAr: "يفتح صفحة دخول Tuta الرسمية مباشرة مع نسخ البريد النشط للصق الفوري.",
+      ssoGuideEn: "Opens Tuta official login screen immediately with active email copied to clipboard."
     },
     {
       id: "preset-zoho",
       url: "https://mail.zoho.com",
+      loginUrl: "https://accounts.zoho.com/signin?servicename=VirtualOffice",
       title: "Zoho Mail",
       descAr: "بريد الأعمال المجاني الخالي من الإعلانات والمثالي للمجموعات وإدارة الحسابات المتقدمة.",
       descEn: "Professional business webmail, highly collaborative, featuring clean ad-free communication.",
@@ -256,12 +292,13 @@ export function FreePresets({ bookmarks, onAddPresetBookmark }: FreePresetsProps
       category: CategoryType.TECH,
       colorClass: "from-amber-600/15 to-yellow-600/15 hover:border-amber-500/40 dark:hover:border-amber-600/60 text-amber-600 dark:text-amber-400",
       icon: <Key className="h-5 w-5 text-amber-600" />,
-      ssoGuideAr: "ينسخ بريد العبور النشط ويفتح منصة Zoho Mail لدخول آمن مباشر.",
-      ssoGuideEn: "Copies active profile identifier and triggers Zoho corporate gateway console."
+      ssoGuideAr: "يفتح صفحة دخول Zoho مباشرة مع تعبئة معرّف البريد النشط ونسخه للحافظة.",
+      ssoGuideEn: "Opens Zoho signin with pre-filled LOGIN_ID hint and copies email to clipboard."
     },
     {
       id: "preset-yahoo",
       url: "https://mail.yahoo.com",
+      loginUrl: "https://login.yahoo.com/",
       title: "Yahoo Mail",
       descAr: "بوابة ياهو الكلاسيكية للبريد الإلكتروني بمساحة تخزين ضخمة وبوابة أخبارية متكاملة.",
       descEn: "Classic Yahoo Webmail app providing high storage cloud tiers and comprehensive newsletter filters.",
@@ -269,14 +306,15 @@ export function FreePresets({ bookmarks, onAddPresetBookmark }: FreePresetsProps
       category: CategoryType.TECH,
       colorClass: "from-purple-700/15 to-pink-700/15 hover:border-purple-600/45 dark:hover:border-purple-600/60 text-purple-700 dark:text-purple-400",
       icon: <Mail className="h-5 w-5 text-purple-700" />,
-      ssoGuideAr: "ينسخ بريد المرور الخاص بك ويفتح بوابة Yahoo السحابية بنقرة واحدة.",
-      ssoGuideEn: "Quick copies credential addresses and opens Yahoo direct inbox container."
+      ssoGuideAr: "يفتح بوابة دخول Yahoo مباشرة مع تمرير البريد النشط ونسخه للحافظة.",
+      ssoGuideEn: "Opens Yahoo direct login with username hint and copies email to clipboard."
     },
     
     // --- Developer AI & Sandbox Presets ---
     {
       id: "preset-lovable",
       url: "https://lovable.dev",
+      loginUrl: "https://lovable.dev/login",
       title: "Lovable.dev",
       descAr: "صانع تطبيقات ويب متكاملة مدهش ومباشر بلغة طبيعية بمساعدة الذكاء الاصطناعي الفائق.",
       descEn: "Generative fullstack builder creating beautiful modern React apps in minutes.",
@@ -284,12 +322,13 @@ export function FreePresets({ bookmarks, onAddPresetBookmark }: FreePresetsProps
       category: CategoryType.TECH,
       colorClass: "from-pink-500/10 to-pink-600/10 hover:border-pink-500/45 dark:hover:border-pink-500/60 text-pink-600 dark:text-pink-400",
       icon: <Sparkles className="h-5 w-5 text-pink-600" />,
-      ssoGuideAr: "اضغط لتسجيل مباشر بالبريد. سيتم نسخ بريدك وفتح Lovable لتسجيل الدخول السريع مجاناً.",
-      ssoGuideEn: "Copies email & opens Lovable for swift instant SSO via Google or direct magic link free tier registration."
+      ssoGuideAr: "يفتح صفحة دخول Lovable مباشرة مع نسخ البريد النشط لتسجيل الدخول بـ Google أو البريد.",
+      ssoGuideEn: "Opens Lovable login directly with active email copied for Google/email auth."
     },
     {
       id: "preset-bolt",
       url: "https://bolt.new",
+      loginUrl: "https://bolt.new/login",
       title: "Bolt.new",
       descAr: "بيئة تطوير وتشغيل متكاملة داخل المتصفح مع تنزيل المكتبات وبناء الكود بدقة بالغة.",
       descEn: "Full-stack sandboxed IDE running Vite, React, Node.js directly inside your browser tabs.",
@@ -297,12 +336,13 @@ export function FreePresets({ bookmarks, onAddPresetBookmark }: FreePresetsProps
       category: CategoryType.TECH,
       colorClass: "from-blue-500/10 to-indigo-600/10 hover:border-indigo-500/45 dark:hover:border-indigo-500/60 text-indigo-600 dark:text-indigo-400",
       icon: <Rocket className="h-5 w-5 text-indigo-600" />,
-      ssoGuideAr: "اضغط لولوج فوري. سيتم تفعيل حسابك وحفظ بريدك لتجاوز خطوات ملء الاستمارات المزعجة.",
-      ssoGuideEn: "Syncs your email gateway directly into StackBlitz container shell credentials instantly."
+      ssoGuideAr: "يفتح صفحة تسجيل دخول Bolt.new مباشرة مع نسخ البريد النشط للحافظة.",
+      ssoGuideEn: "Opens Bolt.new login page directly with active email copied to clipboard."
     },
     {
       id: "preset-v0",
       url: "https://v0.dev",
+      loginUrl: "https://vercel.com/login?next=%2F",
       title: "v0 by Vercel",
       descAr: "إنشاء وتوليد واجهات مستخدم مدهشة بتقنية React وتيلويند وسرعة جبارة من فيرسل.",
       descEn: "Vercel's generative UI model exporting ready-to-run Tailwind & React components.",
@@ -310,12 +350,13 @@ export function FreePresets({ bookmarks, onAddPresetBookmark }: FreePresetsProps
       category: CategoryType.TECH,
       colorClass: "from-gray-500/10 to-gray-800/10 hover:border-gray-500/40 dark:hover:border-gray-500/60 text-gray-800 dark:text-gray-200",
       icon: <Cpu className="h-5 w-5 text-gray-800 dark:text-gray-300" />,
-      ssoGuideAr: "توصيل بنقرة واحدة بحساب Vercel المجاني وتجاوز عقبات التحقق المتكرر.",
-      ssoGuideEn: "Launches Vercel sandbox with pre-filled login credentials saved right in clip memory."
+      ssoGuideAr: "يفتح صفحة تسجيل دخول Vercel مباشرة مع نسخ البريد النشط للحافظة.",
+      ssoGuideEn: "Opens Vercel sign-in page immediately with active email copied to clipboard."
     },
     {
       id: "preset-aistudio",
       url: "https://aistudio.google.com",
+      loginUrl: "https://aistudio.google.com/",
       title: "Google AI Studio",
       descAr: "الواجهة والبيئة الرسمية من جوجل لتطوير وتجربة نماذج عائلة Gemini مجاناً والحصول على مفتاح API بثوانٍ معدودة.",
       descEn: "Google's official generative developer dashboard to write, refine, and secure direct API keys for Gemini.",
@@ -323,12 +364,13 @@ export function FreePresets({ bookmarks, onAddPresetBookmark }: FreePresetsProps
       category: CategoryType.TECH,
       colorClass: "from-blue-600/10 to-indigo-600/10 hover:border-indigo-500/45 dark:hover:border-indigo-500/60 text-blue-600 dark:text-blue-400",
       icon: <Cpu className="h-5 w-5 text-indigo-600 dark:text-indigo-400" />,
-      ssoGuideAr: "اضغط لفتح استوديو جوجل الذكي، سيتم نسخ الحساب لسهولة تفعيل API ونماذج Gemini.",
-      ssoGuideEn: "Copies profile email and launches Google AI Studio console for lightning quick Gemini integrations."
+      ssoGuideAr: "يفتح Google AI Studio مباشرة لتسجيل الدخول بحساب جوجل وإصدار مفاتيح API.",
+      ssoGuideEn: "Opens Google AI Studio directly for Google account sign-in and API key creation."
     },
     {
       id: "preset-canva",
       url: "https://www.canva.com",
+      loginUrl: "https://www.canva.com/login",
       title: "Canva Studio",
       descAr: "منصة التصميم الإبداعي المتكاملة لإنشاء وتطوير الشعارات، العروض التقديمية، تصاميم السوشيال ميديا والمنشورات الاحترافية.",
       descEn: "Collaborative and fluid visual design interface packed with layouts, vectors, animations, and photo editing.",
@@ -336,12 +378,13 @@ export function FreePresets({ bookmarks, onAddPresetBookmark }: FreePresetsProps
       category: CategoryType.WORK,
       colorClass: "from-purple-500/10 to-pink-500/10 hover:border-purple-500/45 dark:hover:border-purple-500/60 text-purple-600 dark:text-purple-400",
       icon: <Sparkles className="h-5 w-5 text-pink-500 dark:text-pink-400" />,
-      ssoGuideAr: "توصيل سريع. ينسخ بريد المتجر ويفتح مبدع Canva لتجهيز وتحرير الفنون.",
-      ssoGuideEn: "Copies active gateway credential and loads Canva design ecosystem for instant media styling."
+      ssoGuideAr: "يفتح صفحة دخول Canva الرسمية مباشرة مع نسخ البريد النشط (يدعم الدخول بالبريد المؤقت أو Google).",
+      ssoGuideEn: "Opens Canva's official login page directly with active email copied (supports temp mail or Google)."
     },
     {
       id: "preset-firebase",
       url: "https://console.firebase.google.com",
+      loginUrl: "https://console.firebase.google.com/",
       title: "Google Firebase Console",
       descAr: "بوابة التطوير والخدمات الخلفية السحابية من جوجل، لإدارة قواعد بيانات Firestore، التوثيق، والتخزين بمنتهى السهولة والأمان.",
       descEn: "Google's backend-as-a-service provider built for fast Firestore database seeding, authentication, and secure OAuth logins.",
@@ -349,12 +392,13 @@ export function FreePresets({ bookmarks, onAddPresetBookmark }: FreePresetsProps
       category: CategoryType.TECH,
       colorClass: "from-orange-500/10 to-yellow-500/10 hover:border-orange-500/45 dark:hover:border-orange-500/60 text-orange-600 dark:text-orange-400",
       icon: <ShieldCheck className="h-5 w-5 text-orange-600" />,
-      ssoGuideAr: "ينسخ بريد المطور النشط ويفتح لوحة تحكم سحابة Firebase لتأمين قواعد البيانات وقوانين الحماية.",
-      ssoGuideEn: "Quick-copies credential mapping and navigates to your Google Firebase Cloud projects console."
+      ssoGuideAr: "يفتح لوحة تحكم Firebase مباشرة مع نسخ البريد النشط للحافظة.",
+      ssoGuideEn: "Opens Firebase Console directly with active email copied to clipboard."
     },
     {
       id: "preset-figma",
       url: "https://www.figma.com",
+      loginUrl: "https://www.figma.com/login",
       title: "Figma Workspace",
       descAr: "الأداة الرائدة عالمياً في تصميم واجهات وتجربة المستخدم (UI/UX) وبناء البروتوتايب التفاعلي للفريق بشكل سحابي ولحظي.",
       descEn: "Industry-standard cooperative visual prototype designer and wireframer built for interactive digital design teams.",
@@ -362,12 +406,13 @@ export function FreePresets({ bookmarks, onAddPresetBookmark }: FreePresetsProps
       category: CategoryType.WORK,
       colorClass: "from-red-500/10 to-teal-500/10 hover:border-teal-500/45 dark:hover:border-teal-500/60 text-teal-600 dark:text-teal-400",
       icon: <Globe className="h-5 w-5 text-teal-600 dark:text-teal-400" />,
-      ssoGuideAr: "ينسخ بريدك النشط ويفتح بوابة Figma السحابية للرسم التفاعلي والتعاون الجماعي الفوري.",
-      ssoGuideEn: "Copies active access email and navigates to Figma team space to work on beautiful graphic projects."
+      ssoGuideAr: "يفتح صفحة تسجيل دخول Figma مباشرة مع نسخ البريد النشط للصق السريع.",
+      ssoGuideEn: "Opens Figma's direct login screen with active email copied to clipboard."
     },
     {
       id: "preset-huggingface",
       url: "https://huggingface.co",
+      loginUrl: "https://huggingface.co/login",
       title: "Hugging Face Spaces",
       descAr: "المستودع والمجتمع المفتوح الأكبر لنماذج التعلم العميق وتحليل البيانات، لتشغيل تطبيقات الذكاء والحصول على توكنات API مجاناً.",
       descEn: "The largest hub for open-weights AI networks, hosting live interactive app spaces and providing free inference token keys.",
@@ -375,12 +420,13 @@ export function FreePresets({ bookmarks, onAddPresetBookmark }: FreePresetsProps
       category: CategoryType.TECH,
       colorClass: "from-yellow-500/10 to-amber-600/10 hover:border-yellow-500/45 dark:hover:border-yellow-500/60 text-yellow-600 dark:text-yellow-400",
       icon: <Cpu className="h-5 w-5 text-amber-500 dark:text-amber-400" />,
-      ssoGuideAr: "ينسخ بريد التوثيق الخاص بك ويفتح Hugging Face لتوليد مفاتيح الدخول وتجربة موديلات العالم المفتوح.",
-      ssoGuideEn: "Copies profile credential and loads Hugging Face portal to claim free inference keys or boot spaces."
+      ssoGuideAr: "يفتح صفحة دخول Hugging Face الرسمية مع نسخ البريد النشط للحافظة.",
+      ssoGuideEn: "Opens Hugging Face login directly with active email copied to clipboard."
     },
     {
       id: "preset-supabase",
       url: "https://supabase.com",
+      loginUrl: "https://supabase.com/dashboard/sign-in",
       title: "Supabase",
       descAr: "البديل مفتوح المصدر لخدمات فايربيس مع قواعد بيانات Postgres وتوثيق أمان مدمج وحي.",
       descEn: "Open-source Firebase alternative featuring robust Postgres database & user auth.",
@@ -388,12 +434,13 @@ export function FreePresets({ bookmarks, onAddPresetBookmark }: FreePresetsProps
       category: CategoryType.TECH,
       colorClass: "from-emerald-500/10 to-emerald-600/10 hover:border-emerald-500/45 dark:hover:border-emerald-500/60 text-emerald-600 dark:text-emerald-400",
       icon: <ShieldCheck className="h-5 w-5 text-emerald-600" />,
-      ssoGuideAr: "توليد توكن الدخول وفتح لوحة التحكم. سيتم نسخ البريد للتحقق الفوري مع الجلسة الفعالة الحالية.",
-      ssoGuideEn: "Generates secure credentials token, copies proxy email and loads Supabase direct access link."
+      ssoGuideAr: "يفتح صفحة دخول لوحة تحكم Supabase مباشرة مع نسخ البريد النشط.",
+      ssoGuideEn: "Opens Supabase dashboard sign-in directly with active email copied."
     },
     {
       id: "preset-gemini",
       url: "https://gemini.google.com",
+      loginUrl: "https://gemini.google.com/",
       title: "Google Gemini",
       descAr: "الوصول المباشر إلى واجهة ونماذج Gemini المتقدمة من جوجل لإجراء محاورات ومهام متعددة الوسائط.",
       descEn: "Google's flagship generative model for complex reasoning, code generation, and multi-modal tasks.",
@@ -401,12 +448,13 @@ export function FreePresets({ bookmarks, onAddPresetBookmark }: FreePresetsProps
       category: CategoryType.TECH,
       colorClass: "from-blue-600/10 to-violet-600/10 hover:border-blue-500/45 dark:hover:border-blue-500/60 text-blue-600 dark:text-blue-400",
       icon: <Sparkles className="h-5 w-5 text-blue-600" />,
-      ssoGuideAr: "بوابة سريعة. ينسخ بريد العبور ويفتح Gemini لتسجيل الدخول بـ Google مباشرة.",
-      ssoGuideEn: "Copies chosen gateway email & redirects to Google Gemini for simple single-click auth."
+      ssoGuideAr: "يفتح Google Gemini مباشرة لتسجيل الدخول بحساب جوجل المعتمد.",
+      ssoGuideEn: "Opens Google Gemini directly for Google account sign-in."
     },
     {
       id: "preset-chatgpt",
       url: "https://chatgpt.com",
+      loginUrl: "https://chatgpt.com/auth/login",
       title: "OpenAI ChatGPT",
       descAr: "المساعد الذكي الرائد من OpenAI لكتابة الأكواد والترجمة وحل منطقي من الدرجة الأولى.",
       descEn: "State-of-the-art conversational agent from OpenAI for smart scripting, editorial writing, and analysis.",
@@ -414,12 +462,13 @@ export function FreePresets({ bookmarks, onAddPresetBookmark }: FreePresetsProps
       category: CategoryType.TECH,
       colorClass: "from-emerald-600/10 to-teal-600/10 hover:border-emerald-500/45 dark:hover:border-emerald-500/60 text-emerald-600 dark:text-emerald-400",
       icon: <Check className="h-5 w-5 text-emerald-600" />,
-      ssoGuideAr: "ينسخ بريدك النشط ويفتح ChatGPT لتسجيل الدخول المجاني التلقائي بالبريد.",
-      ssoGuideEn: "Auto-copies active credential address & launches ChatGPT platform to sign in smoothly."
+      ssoGuideAr: "يفتح صفحة تسجيل دخول ChatGPT مباشرة مع نسخ البريد النشط للصق الفوري.",
+      ssoGuideEn: "Opens ChatGPT auth/login page directly with active email copied to clipboard."
     },
     {
       id: "preset-groq",
       url: "https://console.groq.com",
+      loginUrl: "https://console.groq.com/login",
       title: "Groq Console",
       descAr: "تشغيل ومعاينة نماذج الذكاء الاصطناعي الأسرع في العالم بتأخير يبقيك على تواصل حي وفوري.",
       descEn: "Ultra-low latency inference engine running Llama 3, Mixtral and Gemma at maximum tokens/sec.",
@@ -427,12 +476,13 @@ export function FreePresets({ bookmarks, onAddPresetBookmark }: FreePresetsProps
       category: CategoryType.TECH,
       colorClass: "from-orange-600/10 to-red-600/10 hover:border-orange-500/45 dark:hover:border-orange-500/60 text-orange-600 dark:text-orange-400",
       icon: <Rocket className="h-5 w-5 text-orange-600" />,
-      ssoGuideAr: "توصيل بقنوات Groq، نسخ فوري لعنوان البريد لتسجيل المطورين والعبور المجاني الآمن.",
-      ssoGuideEn: "Copies active ingress email & opens Groq Developer Console for supreme speed execution."
+      ssoGuideAr: "يفتح صفحة دخول Groq Console مباشرة لإنشاء مفاتيح API مجانية مع نسخ البريد النشط.",
+      ssoGuideEn: "Opens Groq Console login directly for free API key creation with email copied."
     },
     {
       id: "preset-claude",
       url: "https://claude.ai",
+      loginUrl: "https://claude.ai/login",
       title: "Anthropic Claude",
       descAr: "المساعد البحثي الصالح من أثروبيك المثالي للتفكير والمراجعات الأكاديمية والتقاط سياق طويل للغاية.",
       descEn: "Anthropic’s leading safety-first reasoning model with superior conceptual and writing capacities.",
@@ -440,8 +490,8 @@ export function FreePresets({ bookmarks, onAddPresetBookmark }: FreePresetsProps
       category: CategoryType.TECH,
       colorClass: "from-amber-700/10 to-amber-900/10 hover:border-amber-600/45 dark:hover:border-amber-700/60 text-amber-700 dark:text-amber-500",
       icon: <Cpu className="h-5 w-5 text-amber-700" />,
-      ssoGuideAr: "توصيل ذكي، ينسخ بريد المرور لتخطى خطوات التحقق وفتح Claude.ai بمرونة.",
-      ssoGuideEn: "Copies primary entry credentials & forwards to Anthropic for safe and reliable login."
+      ssoGuideAr: "يفتح صفحة دخول Claude.ai مباشرة مع نسخ البريد النشط لتلقي كود الدخول.",
+      ssoGuideEn: "Opens Claude.ai login page directly with active email copied for magic-code login."
     }
   ];
 
@@ -681,60 +731,65 @@ export function FreePresets({ bookmarks, onAddPresetBookmark }: FreePresetsProps
     }
   };
 
-  // --- Ingress Launch Sequence ---
-  const handleSsoLaunch = async (preset: PresetItem) => {
-    if (!activeEmail) {
-      triggerToast(
-        isAr
-          ? "يرجى تسجيل بريد إلكتروني واحد وتنشيطه من بوابة الدخول الموحد بالأعلى أولاً!"
-          : "Please register and activate at least one email address card above first!"
-      );
-      return;
+  // --- Real Direct Synchronous Quick Login Launch (Zero fake tunnel or delay) ---
+  const buildDirectLoginUrl = (preset: PresetItem, email: string): string => {
+    const cleanEmail = email.trim();
+    if (!cleanEmail) return preset.loginUrl;
+    if (preset.id === "preset-gmail") {
+      return `https://accounts.google.com/AccountChooser?Email=${encodeURIComponent(cleanEmail)}&continue=${encodeURIComponent("https://mail.google.com/")}`;
+    }
+    if (preset.id === "preset-outlook") {
+      return `https://login.live.com/?username=${encodeURIComponent(cleanEmail)}`;
+    }
+    if (preset.id === "preset-zoho") {
+      return `https://accounts.zoho.com/signin?servicename=VirtualOffice&LOGIN_ID=${encodeURIComponent(cleanEmail)}`;
+    }
+    if (preset.id === "preset-yahoo") {
+      return `https://login.yahoo.com/?username=${encodeURIComponent(cleanEmail)}`;
+    }
+    return preset.loginUrl;
+  };
+
+  const handleSsoLaunch = (preset: PresetItem) => {
+    const resolvedEmail = (activeEmail || user?.email || liveTempMailAddress || "").trim();
+    const targetUrl = buildDirectLoginUrl(preset, resolvedEmail);
+
+    // 1. Copy active email synchronously if available (never blocks navigation)
+    if (resolvedEmail && navigator.clipboard?.writeText) {
+      navigator.clipboard.writeText(resolvedEmail).catch(() => {});
     }
 
-    setLaunchingId(preset.id);
+    // 2. Open direct login page synchronously in the click event so popup blockers never block it
+    const directLink = document.createElement("a");
+    directLink.href = targetUrl;
+    directLink.target = "_blank";
+    directLink.rel = "noopener noreferrer";
+    document.body.appendChild(directLink);
+    directLink.click();
+    document.body.removeChild(directLink);
 
-    // Ensure it exists in bookmarks for swift references
+    // 3. Auto-save to bookmarks library in background if not added yet
     if (!checkIsAdded(preset.url)) {
-      try {
-        await onAddPresetBookmark({
-          url: preset.url,
-          title: preset.title,
-          description: isAr ? preset.descAr : preset.descEn,
-          category: preset.category,
-          tags: preset.tags,
-          favorite: true,
-          faviconUrl: `https://www.google.com/s2/favicons?domain=${preset.url.replace("https://", "")}&sz=128`
-        });
-      } catch (e) {
-        console.warn("Auto bookmark insert ignored:", e);
-      }
+      onAddPresetBookmark({
+        url: preset.url,
+        title: preset.title,
+        description: isAr ? preset.descAr : preset.descEn,
+        category: preset.category,
+        tags: preset.tags,
+        favorite: true,
+        faviconUrl: `https://www.google.com/s2/favicons?domain=${preset.url.replace("https://", "")}&sz=128`
+      }).catch(() => {});
     }
 
-    // Clipboard Injection
-    try {
-      await navigator.clipboard.writeText(activeEmail);
-    } catch (e) {
-      console.warn("Failed to update clip parameters securely:", e);
-    }
-
-    // Launch Window safely via anchor element
-    setTimeout(() => {
-      setLaunchingId(null);
-      const dummyAnchor = document.createElement("a");
-      dummyAnchor.href = preset.url;
-      dummyAnchor.target = "_blank";
-      dummyAnchor.rel = "noopener noreferrer";
-      document.body.appendChild(dummyAnchor);
-      dummyAnchor.click();
-      document.body.removeChild(dummyAnchor);
-
-      triggerToast(
-        isAr
-          ? `🚀 تم نسخ بريد العبور النشط (${activeEmail})! جاري الآن فتح ${preset.title} للصق الفوري.`
-          : `🚀 Copied active gateway email (${activeEmail})! Opening ${preset.title} in secure external tab.`
-      );
-    }, 600);
+    triggerToast(
+      resolvedEmail
+        ? isAr
+          ? `تم فتح صفحة دخول ${preset.title} مباشرة ونسخ البريد (${resolvedEmail}) للصق الفوري.`
+          : `Opened ${preset.title} login page directly and copied (${resolvedEmail}) to clipboard.`
+        : isAr
+          ? `تم فتح صفحة دخول ${preset.title} مباشرة (أضف بريداً بالأعلى إذا أردت نسخه تلقائياً).`
+          : `Opened ${preset.title} login page directly.`
+    );
   };
 
   // --- Filtering & Sorting logic for Thousands of Emails ---
@@ -816,8 +871,27 @@ export function FreePresets({ bookmarks, onAddPresetBookmark }: FreePresetsProps
             </div>
           </div>
 
-          {/* Backup Database Quick Operations (Portability Control Suite) */}
-          <div className="flex items-center gap-1.5 self-end md:self-auto sm:gap-2">
+          {/* Backup & Active Account Sync Operations */}
+          <div className="flex flex-wrap items-center gap-1.5 self-end md:self-auto sm:gap-2">
+            {liveTempMailAddress && (
+              <button
+                type="button"
+                onClick={() => {
+                  const clean = liveTempMailAddress.toLowerCase();
+                  if (!savedEmails.includes(clean)) {
+                    const next = [clean, ...savedEmails];
+                    setSavedEmails(next);
+                    localStorage.setItem("sm_sso_emails_list", JSON.stringify(next));
+                  }
+                  handleSelectActiveEmail(clean);
+                }}
+                className="p-2 bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/30 dark:hover:bg-emerald-950/50 rounded-xl border border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 transition cursor-pointer flex items-center justify-center gap-1 text-xs font-sans font-bold shadow-xs"
+                title={liveTempMailAddress}
+              >
+                <Zap className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">{isAr ? "تفعيل البريد المؤقت الحي" : "Use Live Temp Mail"}</span>
+              </button>
+            )}
             
             {/* Import file indicator */}
             <label className="p-2 bg-white hover:bg-gray-50 dark:bg-gray-900 dark:hover:bg-gray-850 rounded-xl border border-gray-200 dark:border-gray-800 text-gray-600 dark:text-gray-400 transition cursor-pointer flex items-center justify-center gap-1 text-xs font-sans font-bold shadow-xs">
@@ -1487,12 +1561,12 @@ const queryHFModel = async (modelName, data, token) => {
           <div>
             <h4 className="font-sans font-bold text-sm text-gray-900 dark:text-white flex items-center gap-2">
               <Sparkles className="h-4.5 w-4.5 text-indigo-500" />
-              {isAr ? "قائمة البوابات والمنصات التلقائية المتاجر" : "Pre-Configured Identity Gates & Developer Sandboxes"}
+              {isAr ? "بوابات الدخول السريع المباشر للمنصات" : "Direct Quick-Login Launchpads"}
             </h4>
             <p className="text-[11px] text-gray-400 dark:text-gray-500 font-sans mt-0.5 text-right md:text-left">
               {isAr 
-                ? "اضغط دخول سريع لنسخ البريد الإلكتروني النشط وفتح المنصة للتسجيل والانتقال السحابي فوري العبور." 
-                : "Choose any secure email launchpad or developer environment. Click 'Launch SSO' to copy active credentials to clipboard and access directly."}
+                ? "دخول مباشر حقيقي لصفحة تسجيل الدخول الرسمية بدون محاكاة: ينسخ بريدك النشط ويفتح صفحة الدخول مباشرة (مع تمرير تلميح البريد للمنصات الداعمة)." 
+                : "Real instant direct login: copies your active email to clipboard and opens the platform's official login page synchronously without any simulation."}
             </p>
           </div>
         </div>
@@ -1502,7 +1576,6 @@ const queryHFModel = async (modelName, data, token) => {
             const alreadyAdded = checkIsAdded(preset.url);
             const isSuccess = successId === preset.id;
             const isAdding = addingId === preset.id;
-            const isLaunching = launchingId === preset.id;
 
             return (
               <div
@@ -1510,23 +1583,6 @@ const queryHFModel = async (modelName, data, token) => {
                 className={`p-5 rounded-2xl border border-gray-150 dark:border-gray-800 bg-white dark:bg-gray-900 hover:shadow-md transition duration-300 flex flex-col justify-between min-h-[224px] shadow-xs relative group`}
                 id={`preset_card_${preset.id}`}
               >
-                {isLaunching && (
-                  <div className="absolute inset-0 z-10 rounded-2xl bg-white/95 dark:bg-gray-950/95 flex flex-col items-center justify-center p-4 text-center space-y-3">
-                    <div className="relative">
-                      <div className="h-10 w-10 border-4 border-indigo-600 border-t-transparent rounded-full animate-spin" />
-                      <Key className="h-4 w-4 text-indigo-600 absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 animate-pulse" />
-                    </div>
-                    <div className="space-y-1">
-                      <p className="text-xs font-bold text-gray-900 dark:text-white font-sans">
-                        {isAr ? "جاري تشغيل معبر التوثيق..." : "Initializing Identity Tunnel..."}
-                      </p>
-                      <p className="text-[10px] text-gray-500 dark:text-gray-400 font-mono">
-                        {activeEmail}  ➡️  {preset.title}
-                      </p>
-                    </div>
-                  </div>
-                )}
-
                 <div>
                   {/* Top Header info */}
                   <div className="flex items-center justify-between">
@@ -1568,21 +1624,21 @@ const queryHFModel = async (modelName, data, token) => {
 
                   {/* SSO Guide Banner */}
                   <div className="mt-3.5 p-2 rounded-xl bg-indigo-50/40 dark:bg-indigo-950/20 border border-indigo-100/30 dark:border-indigo-950/40 text-[10px] text-indigo-650 dark:text-indigo-350 leading-relaxed font-sans text-right">
-                    💡 <strong className="font-semibold">{isAr ? "الدخول بالبريد المنسوخ:" : "Pasted Login Guide:"}</strong> {isAr ? preset.ssoGuideAr : preset.ssoGuideEn}
+                    💡 <strong className="font-semibold">{isAr ? "الدخول السريع المباشر:" : "Direct Login:"}</strong> {isAr ? preset.ssoGuideAr : preset.ssoGuideEn}
                   </div>
                 </div>
 
                 {/* Bottom actions block */}
                 <div className="flex items-center gap-2 border-t border-gray-100/45 dark:border-gray-800/25 pt-3 mt-4">
-                  {/* Action 1: SSO Launch (The primary request helper) */}
+                  {/* Action 1: Direct Quick Login */}
                   <button
                     type="button"
                     onClick={() => handleSsoLaunch(preset)}
                     className="flex-1 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-sans font-bold transition duration-200 cursor-pointer flex items-center justify-center gap-1 shadow-sm shadow-indigo-500/10"
-                    title={isAr ? "دخول فوري تلقائي في الصفحة" : "Instant Auth & Open Website"}
+                    title={isAr ? "نسخ البريد وفتح صفحة الدخول الرسمية فوراً" : "Copy email & open official login page immediately"}
                   >
                     <Key className="h-3.2 w-3.2 shrink-0 text-indigo-200" />
-                    <span>{isAr ? "دخول سريع بالبريد" : "Launch SSO"}</span>
+                    <span>{isAr ? "دخول سريع الآن" : "Quick Login"}</span>
                   </button>
 
                   {/* Action 2: Standard Add to library */}

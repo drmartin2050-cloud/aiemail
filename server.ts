@@ -17,7 +17,7 @@ dotenv.config();
 const app = express();
 app.use(express.json({ limit: "10mb" }));
 
-const PORT = 3000;
+const PORT = Number(process.env.PORT) || 3000;
 
 const GROQ_CHAT_COMPLETIONS_URL = "https://api.groq.com/openai/v1/chat/completions";
 const GROQ_MODELS_URL = "https://api.groq.com/openai/v1/models";
@@ -1100,6 +1100,17 @@ create policy "workspace_prompts_rw" on public.prompts for all using (true) with
 
 drop policy if exists "workspace_tokens_rw" on public.tokens;
 create policy "workspace_tokens_rw" on public.tokens for all using (true) with check (true);
+
+-- Grant table privileges for Supabase API roles (fixes 'permission denied for table')
+grant usage on schema public to anon, authenticated, service_role;
+grant select, insert, update, delete on table
+  public.bookmarks,
+  public.emails,
+  public.folders,
+  public.tags,
+  public.prompts,
+  public.tokens
+to anon, authenticated, service_role;
 `;
 
 async function resolveSupabaseClient(req: Request) {
@@ -1348,15 +1359,16 @@ app.post("/api/supabase/status", async (req: Request, res: Response): Promise<vo
     }
 
     const userId = String(req.body?.userId || "default-user").trim() || "default-user";
-    const tableStats: Record<string, { exists: boolean; count: number; error?: string }> = {};
+    const includeAllUsers = Boolean(req.body?.allUsers);
+    const tableStats: Record<string, { exists: boolean; count: number; totalCount?: number; error?: string }> = {};
     const missingTables: string[] = [];
 
     await Promise.all(
       SUPABASE_TABLES.map(async (tbl) => {
-        const { count, error: qErr } = await client
-          .from(tbl)
-          .select("id", { count: "exact", head: true })
-          .eq("user_id", userId);
+        const baseQuery = client.from(tbl).select("id", { count: "exact", head: true });
+        const { count, error: qErr } = includeAllUsers
+          ? await baseQuery
+          : await baseQuery.eq("user_id", userId);
 
         if (qErr) {
           const isMissing =
@@ -1369,7 +1381,7 @@ app.post("/api/supabase/status", async (req: Request, res: Response): Promise<vo
           tableStats[tbl] = {
             exists: !isMissing,
             count: 0,
-            error: qErr.message
+            error: qErr.message || qErr.code || "Query error"
           };
         } else {
           tableStats[tbl] = {
@@ -1380,12 +1392,17 @@ app.post("/api/supabase/status", async (req: Request, res: Response): Promise<vo
       })
     );
 
-    const anyError = Object.values(tableStats).find((s) => s.error && !missingTables.includes("bookmarks"));
+    const okTablesCount = Object.values(tableStats).filter((s) => s.exists && !s.error).length;
+    const firstAuthOrPermErr = Object.entries(tableStats).find(
+      ([tbl, s]) => Boolean(s.error) && !missingTables.includes(tbl)
+    )?.[1]?.error;
+
     res.json({
-      connected: missingTables.length < SUPABASE_TABLES.length || !anyError,
+      connected: okTablesCount > 0 || (missingTables.length === SUPABASE_TABLES.length && !firstAuthOrPermErr),
       configuredFrom,
       missingTables,
-      tables: tableStats
+      tables: tableStats,
+      ...(firstAuthOrPermErr ? { error: firstAuthOrPermErr } : {})
     });
   } catch (err: any) {
     res.status(400).json({
@@ -1395,6 +1412,162 @@ app.post("/api/supabase/status", async (req: Request, res: Response): Promise<vo
       missingTables: [...SUPABASE_TABLES],
       tables: {}
     });
+  }
+});
+
+app.post("/api/supabase/self-test", async (req: Request, res: Response): Promise<void> => {
+  try {
+    const { client, configuredFrom, error } = await resolveSupabaseClient(req);
+    if (!client) {
+      res.status(400).json({ ok: false, error: error || "Supabase not configured" });
+      return;
+    }
+
+    const userId = String(req.body?.userId || "default-user").trim() || "default-user";
+    const stamp = Date.now();
+    const results: Record<
+      string,
+      {
+        exists: boolean;
+        writeOk: boolean;
+        readOk: boolean;
+        deleteOk: boolean;
+        latencyMs: number;
+        error?: string;
+      }
+    > = {};
+
+    const samplePayloadFor = (tbl: SupabaseTableName, testId: string): Record<string, any> => {
+      const nowIso = new Date().toISOString();
+      if (tbl === "bookmarks") {
+        return {
+          id: testId,
+          url: "https://example.com/supabase-test",
+          title: "Supabase Connection Test",
+          description: "Temporary automated verification row",
+          category: "TECH",
+          tags: ["test", "supabase"],
+          favorite: false,
+          isBroken: false,
+          visitCount: 0,
+          createdAt: nowIso,
+          updatedAt: nowIso
+        };
+      }
+      if (tbl === "emails") {
+        return {
+          id: testId,
+          email: "supabase-test@example.com",
+          name: "Supabase Test Contact",
+          domain: "example.com",
+          company: "TestCo",
+          category: "TECH",
+          tags: ["test"],
+          favorite: false,
+          priority: "medium",
+          communicationCount: 0,
+          verified: true,
+          isDisposable: false,
+          createdAt: nowIso,
+          updatedAt: nowIso
+        };
+      }
+      if (tbl === "folders") {
+        return { id: testId, name: "Test Folder", parentId: null, type: "all", createdAt: nowIso };
+      }
+      if (tbl === "tags") {
+        return { id: testId, name: "supabase-test-tag", color: "#10b981" };
+      }
+      if (tbl === "prompts") {
+        return {
+          id: testId,
+          titleAr: "اختبار اتصال",
+          titleEn: "Connection Test",
+          promptText: "Test prompt",
+          targetProvider: "groq",
+          categoryAr: "اختبار",
+          categoryEn: "Test",
+          createdAt: nowIso
+        };
+      }
+      return {
+        id: testId,
+        name: "Test Token Row",
+        provider: "custom",
+        tokenValue: "test-placeholder-token",
+        environment: "testing",
+        isActive: false,
+        favorite: false,
+        createdAt: nowIso,
+        updatedAt: nowIso
+      };
+    };
+
+    for (const tbl of SUPABASE_TABLES) {
+      const started = Date.now();
+      const testId = `smtest-${tbl.slice(0, 3)}-${stamp}`;
+      const mapped = mapAppRowToSupabase(tbl, samplePayloadFor(tbl, testId), userId);
+
+      // 1. Write (UPSERT)
+      const { error: writeErr } = await client.from(tbl).upsert([mapped], { onConflict: "user_id,id" });
+      if (writeErr) {
+        const isMissing =
+          writeErr.code === "42P01" ||
+          writeErr.code === "PGRST205" ||
+          /does not exist|could not find the table/i.test(writeErr.message || "");
+        results[tbl] = {
+          exists: !isMissing,
+          writeOk: false,
+          readOk: false,
+          deleteOk: false,
+          latencyMs: Date.now() - started,
+          error: writeErr.message || writeErr.code || "Write failed"
+        };
+        continue;
+      }
+
+      // 2. Read back (SELECT)
+      const { data: readData, error: readErr } = await client
+        .from(tbl)
+        .select("*")
+        .eq("user_id", userId)
+        .eq("id", testId)
+        .maybeSingle();
+
+      const readOk = !readErr && Boolean(readData && readData.id === testId);
+
+      // 3. Cleanup Delete (DELETE)
+      const { error: delErr } = await client
+        .from(tbl)
+        .delete()
+        .eq("user_id", userId)
+        .eq("id", testId);
+
+      const deleteOk = !delErr;
+      const errMsg = readErr?.message || delErr?.message;
+
+      results[tbl] = {
+        exists: true,
+        writeOk: true,
+        readOk,
+        deleteOk,
+        latencyMs: Date.now() - started,
+        ...(errMsg ? { error: errMsg } : !readOk ? { error: "Row written but not readable (check SELECT RLS policy)" } : {})
+      };
+    }
+
+    const allPassed = SUPABASE_TABLES.every(
+      (t) => results[t]?.exists && results[t]?.writeOk && results[t]?.readOk && results[t]?.deleteOk
+    );
+
+    res.json({
+      ok: allPassed,
+      configuredFrom,
+      checkedAt: new Date().toISOString(),
+      results
+    });
+  } catch (err: any) {
+    res.status(400).json({ ok: false, error: err?.message || "Supabase self-test failed" });
   }
 });
 
@@ -1418,7 +1591,14 @@ app.post("/api/supabase/push", async (req: Request, res: Response): Promise<void
         continue;
       }
 
-      const mapped = rows.map((r: any) => mapAppRowToSupabase(tbl, r, userId));
+      // Deduplicate by id within the same batch to prevent Postgres ON CONFLICT affecting same row twice
+      const dedupedById = new Map<string, Record<string, any>>();
+      for (const r of rows) {
+        const mappedRow = mapAppRowToSupabase(tbl, r, userId);
+        dedupedById.set(mappedRow.id, mappedRow);
+      }
+      const mapped = Array.from(dedupedById.values());
+
       const { error: upErr } = await client.from(tbl).upsert(mapped, { onConflict: "user_id,id" });
       if (upErr) {
         errors[tbl] = upErr.message;
@@ -1447,6 +1627,7 @@ app.post("/api/supabase/pull", async (req: Request, res: Response): Promise<void
     }
 
     const userId = String(req.body?.userId || "default-user").trim() || "default-user";
+    const includeAllUsers = Boolean(req.body?.allUsers);
     const requestedTables: SupabaseTableName[] = Array.isArray(req.body?.tableNames)
       ? req.body.tableNames.filter((t: unknown): t is SupabaseTableName => typeof t === "string" && SUPABASE_TABLE_SET.has(t))
       : [...SUPABASE_TABLES];
@@ -1456,7 +1637,10 @@ app.post("/api/supabase/pull", async (req: Request, res: Response): Promise<void
 
     await Promise.all(
       requestedTables.map(async (tbl) => {
-        const { data, error: qErr } = await client.from(tbl).select("*").eq("user_id", userId);
+        const baseQuery = client.from(tbl).select("*");
+        const { data, error: qErr } = includeAllUsers
+          ? await baseQuery
+          : await baseQuery.eq("user_id", userId);
         if (qErr) {
           errors[tbl] = qErr.message;
           tables[tbl] = [];
@@ -1981,10 +2165,489 @@ app.get("/api/temp-mail/guerrilla/message", async (req: Request, res: Response):
 });
 
 // ==========================================
+// API ROUTE 10: BIDIRECTIONAL N8N WORKFLOW INTEGRATION
+// ==========================================
+const ENV_N8N_WEBHOOK_SECRET = (process.env.N8N_WEBHOOK_SECRET || "").trim();
+let runtimeClaimedN8nSecret = "";
+
+function getActiveN8nSecret(): string {
+  return ENV_N8N_WEBHOOK_SECRET || runtimeClaimedN8nSecret;
+}
+
+function timingSafeEqualString(a: string, b: string): boolean {
+  const hashA = crypto.createHash("sha256").update(a).digest();
+  const hashB = crypto.createHash("sha256").update(b).digest();
+  return crypto.timingSafeEqual(hashA, hashB);
+}
+
+function extractPresentedN8nSecret(req: Request): string {
+  const headerSecret = (req.header("x-n8n-secret") || "").trim();
+  if (headerSecret) return headerSecret;
+  const auth = (req.header("authorization") || "").trim();
+  if (auth.toLowerCase().startsWith("bearer ")) {
+    return auth.slice(7).trim();
+  }
+  return "";
+}
+
+function verifyN8nInboundAuth(req: Request): { authorized: boolean; error?: string } {
+  const active = getActiveN8nSecret();
+  if (!active) {
+    return {
+      authorized: false,
+      error: "n8n inbound secret is not configured yet. Claim a secret in the n8n Workflows page or set N8N_WEBHOOK_SECRET."
+    };
+  }
+  const presented = extractPresentedN8nSecret(req);
+  if (!presented || !timingSafeEqualString(presented, active)) {
+    return { authorized: false, error: "Unauthorized: invalid or missing x-n8n-secret" };
+  }
+  return { authorized: true };
+}
+
+interface N8nQueuedItem {
+  id: string;
+  type: "bookmark" | "email";
+  receivedAt: string;
+  sourceWorkflow?: string;
+  data: Record<string, any>;
+}
+
+const n8nInboundQueue: N8nQueuedItem[] = [];
+
+function enqueueN8nItem(item: N8nQueuedItem): void {
+  n8nInboundQueue.push(item);
+  if (n8nInboundQueue.length > 200) {
+    n8nInboundQueue.splice(0, n8nInboundQueue.length - 200);
+  }
+}
+
+app.get("/api/n8n/status", (_req: Request, res: Response): void => {
+  res.json({
+    ok: true,
+    hasEnvSecret: Boolean(ENV_N8N_WEBHOOK_SECRET),
+    configured: Boolean(getActiveN8nSecret()),
+    queueCount: n8nInboundQueue.length
+  });
+});
+
+app.post("/api/n8n/claim-secret", (req: Request, res: Response): void => {
+  if (ENV_N8N_WEBHOOK_SECRET) {
+    res.status(403).json({
+      error: "Inbound secret is locked by server N8N_WEBHOOK_SECRET environment variable."
+    });
+    return;
+  }
+
+  const nextSecret = String(req.body?.secret || "").trim();
+  if (nextSecret.length < 8) {
+    res.status(400).json({ error: "Secret must be at least 8 characters long." });
+    return;
+  }
+
+  if (runtimeClaimedN8nSecret) {
+    const currentPresented = String(req.body?.currentSecret || extractPresentedN8nSecret(req) || "").trim();
+    if (!currentPresented || !timingSafeEqualString(currentPresented, runtimeClaimedN8nSecret)) {
+      res.status(403).json({
+        error: "An inbound secret is already active. Provide the current secret to rotate it."
+      });
+      return;
+    }
+  }
+
+  runtimeClaimedN8nSecret = nextSecret;
+  res.json({ ok: true, configured: true });
+});
+
+app.post("/api/n8n/trigger", async (req: Request, res: Response): Promise<void> => {
+  const webhookUrl = String(req.body?.webhookUrl || "").trim();
+  const method = String(req.body?.method || "POST").toUpperCase() === "GET" ? "GET" : "POST";
+  const customHeaders =
+    req.body?.headers && typeof req.body.headers === "object" && !Array.isArray(req.body.headers)
+      ? req.body.headers
+      : {};
+  const payload =
+    req.body?.payload && typeof req.body.payload === "object" ? req.body.payload : {};
+
+  if (!webhookUrl) {
+    res.status(400).json({ error: "webhookUrl is required" });
+    return;
+  }
+
+  const start = Date.now();
+  try {
+    const safeUrl = await assertSafeExternalUrl(webhookUrl);
+    const forbiddenHeaders = new Set([
+      "host",
+      "connection",
+      "content-length",
+      "transfer-encoding",
+      "cookie",
+      "x-forwarded-for",
+      "x-forwarded-host"
+    ]);
+    const outgoingHeaders: Record<string, string> = {
+      Accept: "application/json, text/plain, */*",
+      "User-Agent": "SmartWorkspace-n8n-Bridge/1.0"
+    };
+    for (const [k, v] of Object.entries(customHeaders)) {
+      const cleanKey = String(k || "").trim();
+      if (!cleanKey || forbiddenHeaders.has(cleanKey.toLowerCase())) continue;
+      if (typeof v === "string" && v.trim()) {
+        outgoingHeaders[cleanKey] = v.trim();
+      }
+    }
+    if (method === "POST" && !outgoingHeaders["Content-Type"] && !outgoingHeaders["content-type"]) {
+      outgoingHeaders["Content-Type"] = "application/json";
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 12000);
+    try {
+      const upstream = await fetch(safeUrl.toString(), {
+        method,
+        signal: controller.signal,
+        headers: outgoingHeaders,
+        ...(method === "POST" ? { body: JSON.stringify(payload) } : {})
+      });
+      const rawText = await upstream.text();
+      let responseBody: any = rawText;
+      try {
+        responseBody = rawText ? JSON.parse(rawText) : {};
+      } catch {
+        responseBody = rawText;
+      }
+
+      res.json({
+        ok: upstream.ok,
+        status: upstream.status,
+        latencyMs: Date.now() - start,
+        responseBody
+      });
+    } finally {
+      clearTimeout(timer);
+    }
+  } catch (err: any) {
+    res.status(400).json({
+      ok: false,
+      status: null,
+      latencyMs: Date.now() - start,
+      error: err?.message || "Failed to reach n8n webhook"
+    });
+  }
+});
+
+app.get("/api/n8n/queue", (req: Request, res: Response): void => {
+  const auth = verifyN8nInboundAuth(req);
+  if (!auth.authorized) {
+    res.status(401).json({ error: auth.error });
+    return;
+  }
+  res.json({
+    ok: true,
+    items: n8nInboundQueue
+  });
+});
+
+app.post("/api/n8n/queue/ack", (req: Request, res: Response): void => {
+  const auth = verifyN8nInboundAuth(req);
+  if (!auth.authorized) {
+    res.status(401).json({ error: auth.error });
+    return;
+  }
+  if (req.body?.clearAll) {
+    n8nInboundQueue.splice(0, n8nInboundQueue.length);
+    res.json({ ok: true, remaining: 0 });
+    return;
+  }
+  const ids = Array.isArray(req.body?.ids)
+    ? new Set(req.body.ids.map((x: unknown) => String(x)))
+    : new Set<string>();
+  if (ids.size > 0) {
+    for (let i = n8nInboundQueue.length - 1; i >= 0; i--) {
+      if (ids.has(n8nInboundQueue[i].id)) {
+        n8nInboundQueue.splice(i, 1);
+      }
+    }
+  }
+  res.json({ ok: true, remaining: n8nInboundQueue.length });
+});
+
+app.post("/api/n8n/inbound", async (req: Request, res: Response): Promise<void> => {
+  const auth = verifyN8nInboundAuth(req);
+  if (!auth.authorized) {
+    res.status(401).json({ error: auth.error });
+    return;
+  }
+
+  const action = String(req.body?.action || "ping").trim().toLowerCase();
+  const data = req.body?.data && typeof req.body.data === "object" ? req.body.data : req.body || {};
+  const sourceWorkflow = typeof req.body?.workflowName === "string" ? req.body.workflowName.trim() : undefined;
+  const userId = String(req.body?.userId || "default-user").trim() || "default-user";
+
+  if (action === "ping") {
+    res.json({
+      ok: true,
+      service: "Smart Workspace Manager n8n Bridge",
+      queueCount: n8nInboundQueue.length,
+      timestamp: new Date().toISOString()
+    });
+    return;
+  }
+
+  if (action === "analyze-url") {
+    const rawUrl = String(data?.url || "").trim();
+    if (!rawUrl) {
+      res.status(400).json({ error: "data.url is required" });
+      return;
+    }
+    try {
+      const parsed = new URL(/^https?:\/\//i.test(rawUrl) ? rawUrl : `https://${rawUrl}`);
+      const host = parsed.hostname.replace(/^www\./, "");
+      const groqKey = resolveGroqKey(req);
+      if (groqKey) {
+        const prompt = `Analyze this URL address: "${parsed.toString()}". Return strict JSON with keys: "title", "description", "category" (WORK|STUDY|TECH|ENTERTAINMENT|OTHER), "tags" (array of 3 lowercase strings).`;
+        const rawAi = await callGroqChat({
+          apiKey: groqKey,
+          model: FAST_GROQ_MODEL,
+          jsonMode: true,
+          messages: [
+            { role: "system", content: "You analyze URLs and output valid JSON." },
+            { role: "user", content: prompt }
+          ]
+        });
+        const meta = extractJsonObject(rawAi || "{}");
+        res.json({
+          ok: true,
+          metadata: {
+            url: parsed.toString(),
+            title: meta.title || host,
+            description: meta.description || "",
+            category: normalizeCategory(meta.category),
+            tags: Array.isArray(meta.tags) ? meta.tags : ["n8n"],
+            faviconUrl: `https://www.google.com/s2/favicons?domain=${host}&sz=128`
+          }
+        });
+        return;
+      }
+
+      const brand = host.split(".")[0] || host;
+      res.json({
+        ok: true,
+        metadata: {
+          url: parsed.toString(),
+          title: brand.charAt(0).toUpperCase() + brand.slice(1),
+          description: `Saved from ${host}`,
+          category: "OTHER",
+          tags: [brand.toLowerCase(), "n8n"],
+          faviconUrl: `https://www.google.com/s2/favicons?domain=${host}&sz=128`
+        }
+      });
+    } catch {
+      res.status(400).json({ error: "Invalid URL provided" });
+    }
+    return;
+  }
+
+  if (action === "verify-email") {
+    req.body = { email: data?.email || req.body?.email };
+    await handleVerifyEmail(req, res);
+    return;
+  }
+
+  if (action === "push-bookmark") {
+    const rawUrl = String(data?.url || "").trim();
+    let parsedUrl: URL;
+    try {
+      parsedUrl = new URL(rawUrl);
+      if (parsedUrl.protocol !== "http:" && parsedUrl.protocol !== "https:") {
+        throw new Error("Unsupported protocol");
+      }
+    } catch {
+      res.status(400).json({ error: "Valid http/https data.url is required" });
+      return;
+    }
+
+    const host = parsedUrl.hostname.replace(/^www\./, "");
+    const now = new Date().toISOString();
+    const id = String(data?.id || `n8n-bm-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`);
+    const itemPayload = {
+      id,
+      userId,
+      url: parsedUrl.toString(),
+      title: String(data?.title || host),
+      description: String(data?.description || ""),
+      category: normalizeCategory(data?.category),
+      tags: Array.isArray(data?.tags) ? data.tags.map((x: any) => String(x)) : ["n8n"],
+      favorite: Boolean(data?.favorite),
+      folderId: typeof data?.folderId === "string" ? data.folderId : undefined,
+      isBroken: false,
+      faviconUrl: `https://www.google.com/s2/favicons?domain=${host}&sz=128`,
+      visitCount: 0,
+      createdAt: now,
+      updatedAt: now
+    };
+
+    enqueueN8nItem({
+      id,
+      type: "bookmark",
+      receivedAt: now,
+      sourceWorkflow,
+      data: itemPayload
+    });
+
+    let supabaseSynced = false;
+    try {
+      const { client } = await resolveSupabaseClient(req);
+      if (client) {
+        const mapped = mapAppRowToSupabase("bookmarks", itemPayload, userId);
+        const { error: sbErr } = await client.from("bookmarks").upsert([mapped], { onConflict: "user_id,id" });
+        if (!sbErr) supabaseSynced = true;
+      }
+    } catch {
+      // Optional server Supabase sync
+    }
+
+    res.status(201).json({
+      ok: true,
+      queued: true,
+      supabaseSynced,
+      item: itemPayload
+    });
+    return;
+  }
+
+  if (action === "push-email") {
+    const emailStr = String(data?.email || "").trim().toLowerCase();
+    const emailRegex = /^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+$/;
+    if (!emailStr || !emailRegex.test(emailStr)) {
+      res.status(400).json({ error: "Valid data.email address is required" });
+      return;
+    }
+
+    const domain = emailStr.split("@")[1] || "example.com";
+    const now = new Date().toISOString();
+    const id = String(data?.id || `n8n-em-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`);
+    const itemPayload = {
+      id,
+      userId,
+      email: emailStr,
+      name: data?.name ? String(data.name) : emailStr.split("@")[0],
+      domain,
+      company: data?.company ? String(data.company) : domain.split(".")[0].toUpperCase(),
+      category: normalizeCategory(data?.category),
+      tags: Array.isArray(data?.tags) ? data.tags.map((x: any) => String(x)) : ["n8n"],
+      favorite: Boolean(data?.favorite),
+      priority: ["high", "medium", "low"].includes(String(data?.priority || "")) ? String(data.priority) : "medium",
+      notes: typeof data?.notes === "string" ? data.notes : undefined,
+      communicationCount: 0,
+      verified: Boolean(data?.verified),
+      isDisposable: DISPOSABLE_DOMAINS.has(domain),
+      createdAt: now,
+      updatedAt: now
+    };
+
+    enqueueN8nItem({
+      id,
+      type: "email",
+      receivedAt: now,
+      sourceWorkflow,
+      data: itemPayload
+    });
+
+    let supabaseSynced = false;
+    try {
+      const { client } = await resolveSupabaseClient(req);
+      if (client) {
+        const mapped = mapAppRowToSupabase("emails", itemPayload, userId);
+        const { error: sbErr } = await client.from("emails").upsert([mapped], { onConflict: "user_id,id" });
+        if (!sbErr) supabaseSynced = true;
+      }
+    } catch {
+      // Optional server Supabase sync
+    }
+
+    res.status(201).json({
+      ok: true,
+      queued: true,
+      supabaseSynced,
+      item: itemPayload
+    });
+    return;
+  }
+
+  if (action === "supabase-pull") {
+    try {
+      const { client, error } = await resolveSupabaseClient(req);
+      if (!client) {
+        res.status(400).json({ error: error || "Supabase not configured" });
+        return;
+      }
+      const requestedTables: SupabaseTableName[] = Array.isArray(data?.tableNames)
+        ? data.tableNames.filter((t: unknown): t is SupabaseTableName => typeof t === "string" && SUPABASE_TABLE_SET.has(t))
+        : ["bookmarks", "emails", "folders", "tags", "prompts"];
+      const includeAllUsers = Boolean(data?.allUsers);
+      const tables: Record<string, any[]> = {};
+      await Promise.all(
+        requestedTables.map(async (tbl) => {
+          const baseQ = client.from(tbl).select("*");
+          const { data: rows } = includeAllUsers ? await baseQ : await baseQ.eq("user_id", userId);
+          tables[tbl] = (rows || []).map((r) => mapSupabaseRowToApp(tbl, r));
+        })
+      );
+      res.json({ ok: true, tables });
+    } catch (err: any) {
+      res.status(400).json({ error: err?.message || "Supabase pull failed" });
+    }
+    return;
+  }
+
+  if (action === "supabase-push") {
+    try {
+      const { client, error } = await resolveSupabaseClient(req);
+      if (!client) {
+        res.status(400).json({ error: error || "Supabase not configured" });
+        return;
+      }
+      const tablesObj = data?.tables && typeof data.tables === "object" ? data.tables : {};
+      const counts: Record<string, number> = {};
+      for (const tbl of SUPABASE_TABLES) {
+        const list = tablesObj[tbl];
+        if (!Array.isArray(list) || list.length === 0) continue;
+        const dedupedMap = new Map<string, Record<string, any>>();
+        for (const r of list) {
+          const mapped = mapAppRowToSupabase(tbl, r || {}, userId);
+          dedupedMap.set(`${mapped.user_id}::${mapped.id}`, mapped);
+        }
+        const rows = Array.from(dedupedMap.values());
+        const { error: upErr } = await client.from(tbl).upsert(rows, { onConflict: "user_id,id" });
+        if (!upErr) counts[tbl] = rows.length;
+      }
+      res.json({ ok: true, counts });
+    } catch (err: any) {
+      res.status(400).json({ error: err?.message || "Supabase push failed" });
+    }
+    return;
+  }
+
+  res.status(400).json({
+    error: `Unsupported n8n inbound action: ${action}. Supported actions: ping, analyze-url, verify-email, push-bookmark, push-email, supabase-pull, supabase-push`
+  });
+});
+
+// ==========================================
 // STATIC ASSETS & VITE MIDDLEWARE INTERPOLATOR
 // ==========================================
+app.all("/api/*", (_req: Request, res: Response) => {
+  res.status(404).json({ error: "API route not found" });
+});
+
 async function startServer() {
-  if (process.env.NODE_ENV !== "production") {
+  const isProd =
+    process.env.NODE_ENV === "production" ||
+    Boolean(process.argv[1]?.endsWith("server.cjs"));
+
+  if (!isProd) {
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: "spa"

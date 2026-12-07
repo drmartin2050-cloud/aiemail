@@ -156,6 +156,15 @@ export function DataHubPage({
     tables: Record<string, { exists: boolean; count: number; error?: string }>;
     error?: string;
   } | null>(null);
+  const [supabaseSelfTest, setSupabaseSelfTest] = useState<{
+    ok: boolean;
+    checkedAt: string;
+    results: Record<
+      string,
+      { exists: boolean; writeOk: boolean; readOk: boolean; deleteOk: boolean; latencyMs: number; error?: string }
+    >;
+  } | null>(null);
+  const [pullAllUsersSupabase, setPullAllUsersSupabase] = useState(false);
   const [autoMirrorSupabase, setAutoMirrorSupabase] = useState(false);
   const [sqlModalOpen, setSqlModalOpen] = useState(false);
   const [schemaSql, setSchemaSql] = useState("");
@@ -196,6 +205,7 @@ export function DataHubPage({
           headers: buildSupabaseHeaders(),
           body: JSON.stringify({
             userId: effectiveUserId,
+            allUsers: pullAllUsersSupabase,
             supabaseUrl: supabaseUrl.trim() || undefined,
             supabaseKey: supabaseKey.trim() || undefined
           })
@@ -211,12 +221,12 @@ export function DataHubPage({
         tables: data.tables || {},
         error: data.error
       });
-      if (data.connected && (!data.missingTables || data.missingTables.length === 0)) {
-        notify(isAr ? "✅ تم الاتصال بقاعدة بيانات Supabase وجميع الجداول جاهزة!" : "✅ Connected to Supabase & all 6 tables ready!");
+      if (data.connected && (!data.missingTables || data.missingTables.length === 0) && !data.error) {
+        notify(isAr ? "✅ تم الاتصال بقاعدة بيانات Supabase وجميع الجداول الـ 6 جاهزة!" : "✅ Connected to Supabase & all 6 tables ready!");
       } else if (data.missingTables?.length > 0 && !data.error) {
         notify(
           isAr
-            ? `⚠️ الاتصال سليم لكن يوجد ${data.missingTables.length} جدول غير منشأ بعد. انسخ كود SQL وشغّله في Supabase.`
+            ? `⚠️ الاتصال سليم لكن يوجد ${data.missingTables.length} جدول غير منشأ بعد. شغّل كود SQL في Supabase.`
             : `⚠️ Connected, but ${data.missingTables.length} tables missing. Run the SQL Schema in Supabase.`,
           "err"
         );
@@ -228,7 +238,50 @@ export function DataHubPage({
     } finally {
       setBusyAction(null);
     }
-  }, [effectiveUserId, supabaseUrl, supabaseKey, isAr]);
+  }, [effectiveUserId, pullAllUsersSupabase, supabaseUrl, supabaseKey, isAr]);
+
+  const handleRunSupabaseSelfTest = async () => {
+    setBusyAction("sb_selftest");
+    try {
+      const resp = await trackedFetch(
+        "/api/supabase/self-test",
+        {
+          method: "POST",
+          headers: buildSupabaseHeaders(),
+          body: JSON.stringify({
+            userId: effectiveUserId,
+            supabaseUrl: supabaseUrl.trim() || undefined,
+            supabaseKey: supabaseKey.trim() || undefined
+          })
+        },
+        "storage"
+      );
+      const data = await resp.json();
+      if (!resp.ok && !data?.results) {
+        throw new Error(data?.error || "Supabase self-test failed");
+      }
+      setSupabaseSelfTest({
+        ok: Boolean(data.ok),
+        checkedAt: data.checkedAt || new Date().toISOString(),
+        results: data.results || {}
+      });
+      await checkSupabaseStatus();
+      notify(
+        data.ok
+          ? isAr
+            ? "✅ نجح الاختبار العملي بالكامل: الحفظ والقراءة والحذف يعملان على جميع الجداول الـ 6!"
+            : "✅ All 6 Supabase tables passed live Write, Read, and Delete tests!"
+          : isAr
+          ? "⚠️ بعض الجداول لم تجتز اختبار الحفظ أو القراءة — راجع تفاصيل الجدول أدناه."
+          : "⚠️ Some Supabase tables failed write/read checks — inspect details below.",
+        data.ok ? "ok" : "err"
+      );
+    } catch (err: any) {
+      notify(err?.message || "Supabase self-test failed", "err");
+    } finally {
+      setBusyAction(null);
+    }
+  };
 
   const handleLoadSchemaSql = async () => {
     try {
@@ -366,6 +419,7 @@ export function DataHubPage({
           headers: buildSupabaseHeaders(),
           body: JSON.stringify({
             userId: effectiveUserId,
+            allUsers: pullAllUsersSupabase,
             supabaseUrl: supabaseUrl.trim() || undefined,
             supabaseKey: supabaseKey.trim() || undefined,
             tableNames
@@ -386,6 +440,59 @@ export function DataHubPage({
       );
     } catch (err: any) {
       notify(err?.message || "Pull from Supabase failed", "err");
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleDownloadDirectlyFromSupabase = async (format: ExportFormat) => {
+    setBusyAction(`sb_dl_${format}`);
+    try {
+      const tableNames = exportScope === "current" ? [activeTable] : [...WORKSPACE_TABLE_KEYS];
+      const resp = await trackedFetch(
+        "/api/supabase/pull",
+        {
+          method: "POST",
+          headers: buildSupabaseHeaders(),
+          body: JSON.stringify({
+            userId: effectiveUserId,
+            allUsers: pullAllUsersSupabase,
+            supabaseUrl: supabaseUrl.trim() || undefined,
+            supabaseKey: supabaseKey.trim() || undefined,
+            tableNames
+          })
+        },
+        "storage"
+      );
+      const data = await resp.json();
+      if (!resp.ok || !data.ok) {
+        const firstErr = data.error || Object.values(data.errors || {})[0] || "Failed to fetch tables from Supabase";
+        throw new Error(String(firstErr));
+      }
+      const pulled = data.tables || {};
+      const sbDataset: WorkspaceDataset = {
+        bookmarks: Array.isArray(pulled.bookmarks) ? pulled.bookmarks : [],
+        emails: Array.isArray(pulled.emails) ? pulled.emails : [],
+        folders: Array.isArray(pulled.folders) ? pulled.folders : [],
+        tags: Array.isArray(pulled.tags) ? pulled.tags : [],
+        prompts: Array.isArray(pulled.prompts) ? pulled.prompts : [],
+        tokens: Array.isArray(pulled.tokens) ? pulled.tokens : []
+      };
+      const totalPulled = WORKSPACE_TABLE_KEYS.reduce((acc, k) => acc + sbDataset[k].length, 0);
+      const { blob, fileName } = await buildExportBlob(sbDataset, format, {
+        singleTable: exportScope === "current" ? activeTable : undefined,
+        language,
+        includeTokens: includeTokensInExport
+      });
+      const taggedName = fileName.replace(/^smart-workspace-/, "supabase-export-");
+      downloadBlob(blob, taggedName);
+      notify(
+        isAr
+          ? `✅ تم سحب (${totalPulled}) سجل من Supabase وتنزيل الملف: ${taggedName}`
+          : `✅ Downloaded ${taggedName} directly from Supabase (${totalPulled} records)!`
+      );
+    } catch (err: any) {
+      notify(err?.message || "Direct Supabase file download failed", "err");
     } finally {
       setBusyAction(null);
     }
@@ -1216,6 +1323,16 @@ export function DataHubPage({
               <RefreshCw className={`w-3.5 h-3.5 ${busyAction === "sb_status" ? "animate-spin" : ""}`} />
               <span>{isAr ? "فحص الاتصال والجداول" : "Test & Inspect Tables"}</span>
             </button>
+            <button
+              id="btn_supabase_self_test"
+              type="button"
+              disabled={busyAction !== null}
+              onClick={handleRunSupabaseSelfTest}
+              className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer shadow-sm"
+            >
+              <CheckCircle2 className={`w-3.5 h-3.5 ${busyAction === "sb_selftest" ? "animate-spin" : ""}`} />
+              <span>{isAr ? "اختبار الحفظ والقراءة والحذف" : "Run Live Write/Read/Delete Test"}</span>
+            </button>
           </div>
         </div>
 
@@ -1273,42 +1390,154 @@ export function DataHubPage({
           </div>
         </div>
 
+        {/* Direct File Download Directly From Supabase Database */}
+        <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-gray-950/60 border border-gray-200/80 dark:border-gray-800 flex flex-wrap items-center justify-between gap-3">
+          <div className="text-xs font-bold text-gray-800 dark:text-gray-200 flex items-center gap-2">
+            <Download className="w-4 h-4 text-indigo-600" />
+            <span>{isAr ? "تنزيل ملف مباشرة من جداول Supabase:" : "Download File Directly From Supabase:"}</span>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {(["xlsx", "pdf", "csv", "json"] as ExportFormat[]).map((fmt) => (
+              <button
+                key={fmt}
+                id={`btn_sb_direct_dl_${fmt}`}
+                type="button"
+                disabled={busyAction !== null}
+                onClick={() => handleDownloadDirectlyFromSupabase(fmt)}
+                className="px-3 py-1.5 rounded-xl bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 hover:border-indigo-400 text-xs font-extrabold text-gray-800 dark:text-gray-200 cursor-pointer transition flex items-center gap-1"
+              >
+                <Download className="w-3 h-3 text-emerald-600" />
+                <span>{fmt.toUpperCase()}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+
         <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-          <label className="flex items-center gap-2 text-xs text-gray-600 dark:text-gray-300 cursor-pointer select-none">
-            <input
-              type="checkbox"
-              checked={autoMirrorSupabase}
-              onChange={(e) => setAutoMirrorSupabase(e.target.checked)}
-              className="w-4 h-4 rounded text-emerald-600"
-            />
-            <span>
-              {isAr
-                ? "مزامنة فورية عند كل عملية حفظ أو حذف داخل محرر الجداول أدناه"
-                : "Auto-sync Save & Delete operations below directly with Supabase"}
-            </span>
-          </label>
+          <div className="flex flex-col sm:flex-row sm:items-center gap-3">
+            <label className="flex items-center gap-2 text-xs text-gray-600 dark:text-gray-300 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={autoMirrorSupabase}
+                onChange={(e) => setAutoMirrorSupabase(e.target.checked)}
+                className="w-4 h-4 rounded text-emerald-600"
+              />
+              <span>
+                {isAr
+                  ? "مزامنة فورية عند كل حفظ أو حذف بالجدول"
+                  : "Auto-sync Save & Delete with Supabase"}
+              </span>
+            </label>
+
+            <label className="flex items-center gap-2 text-xs text-gray-600 dark:text-gray-300 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={pullAllUsersSupabase}
+                onChange={(e) => setPullAllUsersSupabase(e.target.checked)}
+                className="w-4 h-4 rounded text-indigo-600"
+              />
+              <span>
+                {isAr
+                  ? "جلب كل السجلات بالمشروع (تجاهل فلتر user_id)"
+                  : "Fetch all project rows (ignore user_id filter)"}
+              </span>
+            </label>
+          </div>
 
           {supabaseStatus && (
             <div className="flex flex-wrap items-center gap-1.5">
               {WORKSPACE_TABLE_KEYS.map((tbl) => {
                 const st = supabaseStatus.tables?.[tbl];
-                const ok = st?.exists;
+                const ok = st?.exists && !st?.error;
                 return (
                   <span
                     key={tbl}
+                    title={st?.error || ""}
                     className={`px-2 py-1 rounded-lg text-[10px] font-mono font-bold border ${
                       ok
                         ? "bg-emerald-50 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-900 text-emerald-700 dark:text-emerald-300"
                         : "bg-amber-50 dark:bg-amber-950/30 border-amber-200 dark:border-amber-900 text-amber-700 dark:text-amber-300"
                     }`}
                   >
-                    {tbl}: {ok ? `${st.count} rows` : isAr ? "غير منشأ" : "missing"}
+                    {tbl}: {ok ? `${st.count} rows` : st?.exists ? "err" : isAr ? "غير منشأ" : "missing"}
                   </span>
                 );
               })}
             </div>
           )}
         </div>
+
+        {/* Live Write/Read/Delete Verification Report */}
+        {supabaseSelfTest && (
+          <div className="p-4 rounded-2xl bg-slate-900 text-white space-y-3 text-xs">
+            <div className="flex items-center justify-between">
+              <span className="font-extrabold">
+                {supabaseSelfTest.ok
+                  ? isAr
+                    ? "✅ تقرير الفحص العملي: جميع الجداول الـ 6 تعمل بكفاءة (حفظ + قراءة + حذف)"
+                    : "✅ Live Self-Test Passed: All 6 tables verified (Write + Read + Delete)"
+                  : isAr
+                  ? "⚠️ تقرير الفحص العملي: يرجى مراجعة الجداول غير المكتملة"
+                  : "⚠️ Live Self-Test Report: Some tables returned errors"}
+              </span>
+              <span className="text-[10px] font-mono text-slate-400">
+                {new Date(supabaseSelfTest.checkedAt).toLocaleTimeString()}
+              </span>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+              {WORKSPACE_TABLE_KEYS.map((tbl) => {
+                const r = supabaseSelfTest.results?.[tbl];
+                if (!r) return null;
+                const passed = r.exists && r.writeOk && r.readOk && r.deleteOk;
+                return (
+                  <div
+                    key={tbl}
+                    className={`p-3 rounded-xl border ${
+                      passed
+                        ? "bg-emerald-950/40 border-emerald-500/40"
+                        : "bg-rose-950/40 border-rose-500/40"
+                    }`}
+                  >
+                    <div className="flex items-center justify-between font-mono font-bold">
+                      <span>{tbl}</span>
+                      <span className="text-[10px] text-slate-300">{r.latencyMs}ms</span>
+                    </div>
+                    <div className="text-[11px] mt-1 font-mono text-slate-200">
+                      {passed
+                        ? isAr
+                          ? "حفظ ✓ | قراءة ✓ | حذف ✓"
+                          : "Write ✓ | Read ✓ | Delete ✓"
+                        : r.error || (isAr ? "فشل الاختبار" : "Check failed")}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+            {!supabaseSelfTest.ok &&
+              Object.values(supabaseSelfTest.results || {}).some((r) =>
+                /permission denied/i.test(r?.error || "")
+              ) && (
+                <div className="p-3 rounded-xl bg-amber-950/50 border border-amber-500/40 flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[11px] text-amber-200">
+                    {isAr
+                      ? "سبب الخطأ: صلاحيات GRANT ناقصة لدور anon في Supabase. انسخ أمر الإصلاح وشغّله في SQL Editor ثم أعد الاختبار:"
+                      : "Cause: Missing PostgreSQL GRANT permissions for anon/authenticated. Run this fix in Supabase SQL Editor:"}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const grantFix = `grant usage on schema public to anon, authenticated, service_role;\ngrant select, insert, update, delete on table public.bookmarks, public.emails, public.folders, public.tags, public.prompts, public.tokens to anon, authenticated, service_role;`;
+                      await navigator.clipboard.writeText(grantFix);
+                      notify(isAr ? "📋 تم نسخ أمر GRANT! شغّله في Supabase -> SQL Editor." : "📋 Copied GRANT SQL fix!");
+                    }}
+                    className="px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-extrabold text-[11px] cursor-pointer"
+                  >
+                    {isAr ? "نسخ كود إصلاح الصلاحيات GRANT" : "Copy GRANT Fix SQL"}
+                  </button>
+                </div>
+              )}
+          </div>
+        )}
       </div>
 
       {/* SECTION 3: INTERACTIVE ALL-TABLES WORKSPACE MANAGER (SAVE, DELETE, COPY, PASTE, SEARCH) */}

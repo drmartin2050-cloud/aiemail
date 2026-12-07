@@ -9,7 +9,7 @@ import { useLanguage } from "../../contexts/LanguageContext";
 import { 
   FolderIcon, FolderPlus, Tag as TagIcon, Plus, Star, AlertTriangle, 
   Trash2, BarChart3, Settings as SettingsIcon, LayoutDashboard, ShieldX, CheckSquare, Network, Zap,
-  Link2, Mail, KeyRound, Database
+  Link2, Mail, KeyRound, Database, Workflow, Palette
 } from "lucide-react";
 
 function resolveTagHex(color?: string): string {
@@ -183,6 +183,32 @@ export function Sidebar({
           >
             <Database className="h-4 w-4 shrink-0" />
             <span>{language === "ar" ? "قاعدة البيانات و Supabase و Drive 🗄️" : "Database, Export & Drive 🗄️"}</span>
+          </button>
+
+          <button
+            id="sidebar_btn_n8n"
+            onClick={() => handleSectionClick("n8n")}
+            className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs font-sans font-black transition cursor-pointer select-none ${
+              activeSection === "n8n"
+                ? "bg-rose-600 text-white shadow-md shadow-rose-500/15"
+                : "text-rose-700 dark:text-rose-300 bg-rose-50/70 dark:bg-rose-950/25 hover:bg-rose-100/70 border border-rose-200/70 dark:border-rose-950/40"
+            }`}
+          >
+            <Workflow className="h-4 w-4 shrink-0" />
+            <span>{language === "ar" ? "أتمتة وربط n8n Workflows ⚡" : "n8n Workflows Bridge ⚡"}</span>
+          </button>
+
+          <button
+            id="sidebar_btn_appearance"
+            onClick={() => handleSectionClick("appearance")}
+            className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs font-sans font-black transition cursor-pointer select-none ${
+              activeSection === "appearance"
+                ? "bg-indigo-600 text-white shadow-md shadow-indigo-500/15"
+                : "text-indigo-700 dark:text-indigo-300 bg-indigo-50/70 dark:bg-indigo-950/25 hover:bg-indigo-100/70 border border-indigo-200/70 dark:border-indigo-950/40"
+            }`}
+          >
+            <Palette className="h-4 w-4 shrink-0" />
+            <span>{language === "ar" ? "ألوان المشروع وراحة العين 🎨" : "Colors & Eye Comfort 🎨"}</span>
           </button>
 
           <button

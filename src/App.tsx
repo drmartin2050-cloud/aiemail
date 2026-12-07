@@ -31,6 +31,9 @@ import { DeploymentAndLanding } from "./pages/DeploymentAndLanding";
 import { RegisterBookmarkPage } from "./pages/RegisterBookmarkPage";
 import { TokensVaultPage } from "./pages/TokensVaultPage";
 import { DataHubPage } from "./pages/DataHubPage";
+import { N8nWorkflowsPage } from "./pages/N8nWorkflowsPage";
+import { AppearanceStudioPage } from "./pages/AppearanceStudioPage";
+import { fireN8nEvent } from "./services/n8n";
 
 // Cards
 import { BookmarkCard } from "./components/bookmarks/BookmarkCard";
@@ -232,6 +235,24 @@ function WorkspaceApp() {
   const handleEditEmailClick = (c: EmailContact) => {
     setEditingContact(c);
     setEModalOpen(true);
+  };
+
+  const handleUserSaveBookmark = async (b: any) => {
+    const isNew = !b?.id;
+    const saved = await saveBookmark(b);
+    if (isNew) {
+      fireN8nEvent("bookmark.created", saved || b).catch(() => {});
+    }
+    return saved;
+  };
+
+  const handleUserSaveEmail = async (e: any) => {
+    const isNew = !e?.id;
+    const saved = await saveEmail(e);
+    if (isNew) {
+      fireN8nEvent("email.created", saved || e).catch(() => {});
+    }
+    return saved;
   };
 
   const handleToggleBookmarkFork = async (b: Bookmark) => {
@@ -560,7 +581,7 @@ function WorkspaceApp() {
                     mergeDuplicates={mergeDuplicates}
                     onMoveToFolder={handleMoveToFolder}
                     onSmartFix={(b) => setFixingBookmark(b)}
-                    onAddPresetBookmark={async (b) => saveBookmark({ ...b, userId: "default-user" })}
+                    onAddPresetBookmark={async (b) => handleUserSaveBookmark({ ...b, userId: "default-user" })}
                     onDeleteBrokenBookmarks={deleteBrokenBookmarks}
                     onShowBrokenLinks={() => {
                       setSmartFilter("broken");
@@ -760,7 +781,7 @@ function WorkspaceApp() {
                 {activeSection === "register_bookmark" && (
                   <RegisterBookmarkPage
                     folders={folders}
-                    onSaveBookmark={saveBookmark}
+                    onSaveBookmark={handleUserSaveBookmark}
                     onNavigateToSection={setActiveSection}
                   />
                 )}
@@ -798,6 +819,18 @@ function WorkspaceApp() {
                     onRefresh={refreshAll}
                   />
                 )}
+                {/* 12. n8n Workflows Automation Hub */}
+                {activeSection === "n8n" && (
+                  <N8nWorkflowsPage
+                    bookmarks={bookmarks}
+                    emails={emails}
+                    onSaveBookmark={saveBookmark}
+                    onSaveEmail={saveEmail}
+                    onRefresh={refreshAll}
+                  />
+                )}
+                {/* 13. Appearance & Eye-Comfort Color Studio */}
+                {activeSection === "appearance" && <AppearanceStudioPage />}
               </>
             )}
           </section>
@@ -805,14 +838,18 @@ function WorkspaceApp() {
         </main>
       </div>
 
+      {/* Non-blocking Eye-Comfort Warmth & Glare Overlay */}
+      <div id="sm_eye_comfort_overlay" aria-hidden="true" />
+
       {/* Floating conversational drawer launcher */}
       <AIChatbot
         bookmarks={bookmarks}
         emails={emails}
         refreshAll={refreshAll}
         mergeDuplicates={mergeDuplicates}
-        onSaveBookmark={saveBookmark}
-        onSaveEmail={saveEmail}
+        onSaveBookmark={handleUserSaveBookmark}
+        onSaveEmail={handleUserSaveEmail}
+        onSaveToken={saveToken}
         onScanAndDeleteBroken={scanAndDeleteBrokenBookmarks}
         auditAllSavedWebsites={auditAllSavedWebsites}
       />
@@ -833,7 +870,7 @@ function WorkspaceApp() {
       <AddBookmarkModal
         isOpen={bModalOpen}
         onClose={() => setBModalOpen(false)}
-        onSave={saveBookmark}
+        onSave={handleUserSaveBookmark}
         editingBookmark={editingBookmark}
         folders={folders}
       />
@@ -842,7 +879,7 @@ function WorkspaceApp() {
       <AddEmailModal
         isOpen={eModalOpen}
         onClose={() => setEModalOpen(false)}
-        onSave={saveEmail}
+        onSave={handleUserSaveEmail}
         editingContact={editingContact}
         folders={folders}
       />
