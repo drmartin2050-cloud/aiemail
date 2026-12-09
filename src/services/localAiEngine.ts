@@ -3,7 +3,8 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { Bookmark, CategoryType, EmailContact } from "../types";
+import { AIPrompt, ApiToken, Bookmark, CategoryType, EmailContact, Folder, Tag } from "../types";
+import { normalizeHttpUrl, deriveReadableTitleFromUrl, buildFaviconForUrl } from "./db";
 
 export const LOCAL_BUILTIN_MODEL_ID = "local-builtin";
 
@@ -25,7 +26,7 @@ const STUDY_KEYWORDS = [
 const ENTERTAINMENT_KEYWORDS = [
   "youtube", "netflix", "twitch", "spotify", "soundcloud", "shahid", "tiktok",
   "instagram", "reddit", "twitter", "x.com", "steam", "epicgames", "imdb", "anime",
-  "music", "video", "game", "movie", "stream",
+  "music", "video", "game", "movie", "stream", "facebook",
   "ترفيه", "فيديو", "أغاني", "موسيقى", "فيلم", "مسلسل", "ألعاب", "يوتيوب"
 ];
 
@@ -35,6 +36,13 @@ const WORK_KEYWORDS = [
   "zoho", "hubspot", "stripe", "paypal", "shopify", "office", "workspace", "crm",
   "عمل", "شغل", "مشروع", "شركة", "اجتماع", "عميل", "بريد", "إدارة", "مهام", "فريق"
 ];
+
+export interface LocalWorkspaceContext {
+  folders?: Folder[];
+  tags?: Tag[];
+  prompts?: AIPrompt[];
+  tokens?: ApiToken[];
+}
 
 export function normalizeArabicAndText(input: string): string {
   return String(input || "")
@@ -48,7 +56,7 @@ export function normalizeArabicAndText(input: string): string {
 
 function extractDomain(rawUrl: string): string {
   try {
-    const withProto = /^https?:\/\//i.test(rawUrl) ? rawUrl : `https://${rawUrl}`;
+    const withProto = normalizeHttpUrl(rawUrl);
     return new URL(withProto).hostname.replace(/^www\./, "");
   } catch {
     return "example.com";
@@ -64,16 +72,11 @@ export function inferCategoryFromText(text: string): CategoryType {
   return CategoryType.OTHER;
 }
 
-function buildReadableHostTitle(host: string): string {
-  const base = host.split(".")[0] || host;
-  return base.charAt(0).toUpperCase() + base.slice(1);
-}
-
 export function analyzeUrlLocally(
   url: string,
   language: string = "ar"
 ): { title: string; description: string; category: CategoryType; tags: string[]; faviconUrl: string } {
-  const normalizedUrl = /^https?:\/\//i.test(url.trim()) ? url.trim() : `https://${url.trim()}`;
+  const normalizedUrl = normalizeHttpUrl(url);
   const host = extractDomain(normalizedUrl);
   let pathname = "";
   try {
@@ -82,7 +85,7 @@ export function analyzeUrlLocally(
     pathname = "";
   }
 
-  const brand = buildReadableHostTitle(host);
+  const title = deriveReadableTitleFromUrl(normalizedUrl) || host;
   const pathHint = pathname
     ? pathname
         .split(/[\/_-]+/)
@@ -102,10 +105,9 @@ export function analyzeUrlLocally(
     [CategoryType.OTHER]: "عام"
   };
 
-  const title = pathHint ? `${brand} — ${pathHint}` : `${brand}`;
   const description = isAr
-    ? `رابط محفوظ من نطاق ${host} (${catArabicLabel[category]}) تم تحليله محلياً بدون إنترنت خارجي.`
-    : `Saved resource from ${host} (${category.toLowerCase()}) analyzed locally by the built-in engine.`;
+    ? `رابط محفوظ من نطاق ${host} (${catArabicLabel[category]}).`
+    : `Saved resource from ${host} (${category.toLowerCase()}).`;
 
   const tagSet = new Set<string>([
     host.split(".")[0].toLowerCase(),
@@ -124,7 +126,7 @@ export function analyzeUrlLocally(
     description,
     category,
     tags: Array.from(tagSet).slice(0, 4),
-    faviconUrl: `https://www.google.com/s2/favicons?domain=${host}&sz=128`
+    faviconUrl: buildFaviconForUrl(normalizedUrl) || `https://www.google.com/s2/favicons?domain=${host}&sz=128`
   };
 }
 
@@ -138,7 +140,11 @@ export function naturalSearchLocally(
     return { bookmarkIds: [], emailIds: [] };
   }
 
-  const tokens = normQuery.split(/\s+/).filter((t) => t.length >= 2);
+  const stopWords = new Set(["ابحث", "بحث", "عن", "اريد", "هات", "اعرض", "find", "search", "for", "show", "me", "the"]);
+  const tokens = normQuery
+    .split(/\s+/)
+    .filter((t) => t.length >= 2 && !stopWords.has(t));
+
   const wantsFavorites =
     normQuery.includes("مفضل") || normQuery.includes("نجم") || normQuery.includes("favorite") || normQuery.includes("star");
   const wantsBroken =
@@ -297,22 +303,158 @@ export function runLocalChat(
   messages: { role: string; content: string }[],
   bookmarks: Bookmark[],
   emails: EmailContact[],
-  language: string = "ar"
+  language: string = "ar",
+  context: LocalWorkspaceContext = {}
 ): { text: string; action: string; payload: any; modelUsed: string } {
   const isAr = language === "ar";
   const lastUserMsg = [...messages].reverse().find((m) => m.role === "user")?.content || "";
   const raw = lastUserMsg.trim();
   const norm = normalizeArabicAndText(raw);
 
-  // 1. Check for URL + save intent OR bare URL with explicit add intent
-  const urlMatch = raw.match(/https?:\/\/[^\s"'<>]+/i) || raw.match(/\b(?:[a-z0-9-]+\.)+(?:com|net|org|io|dev|ai|app|co|me|edu|gov|sa|eg|info)(?:\/[^\s"'<>]*)?/i);
+  const folders = context.folders || [];
+  const tags = context.tags || [];
+  const prompts = context.prompts || [];
+  const tokens = context.tokens || [];
+
+  const mentionsDelete =
+    norm.includes("امسح") || norm.includes("مسح") || norm.includes("احذف") || norm.includes("حذف") ||
+    norm.includes("نظف") || norm.includes("ازل") || norm.includes("delete") || norm.includes("remove");
   const hasSaveIntent =
     norm.includes("احفظ") || norm.includes("حفظ") || norm.includes("اضف") || norm.includes("ضيف") ||
-    norm.includes("سجل") || norm.includes("save") || norm.includes("add") || norm.includes("bookmark");
+    norm.includes("سجل") || norm.includes("انشئ") || norm.includes("اعمل") || norm.includes("save") ||
+    norm.includes("add") || norm.includes("create") || norm.includes("register") || norm.includes("bookmark");
+  const mentionsPermanent = norm.includes("نهائ") || norm.includes("forever") || norm.includes("permanent");
 
-  // 2. Check for Email + save intent
+  // 1. Delete broken links
+  const mentionsBroken =
+    norm.includes("مكسور") || norm.includes("بايظ") || norm.includes("معطل") || norm.includes("تالف") ||
+    norm.includes("broken") || norm.includes("dead");
+
+  if (mentionsBroken && mentionsDelete) {
+    return {
+      text: isAr
+        ? `🤖 [المحرك الداخلي] جاري فحص الروابط المكسورة وحذفها${mentionsPermanent ? " نهائياً" : " ونقلها إلى المهملات"}...`
+        : `🤖 [Built-in Engine] Scanning for broken links and ${mentionsPermanent ? "permanently deleting" : "moving to trash"}...`,
+      action: "delete-broken-links",
+      payload: { permanent: mentionsPermanent },
+      modelUsed: LOCAL_BUILTIN_MODEL_ID
+    };
+  }
+
+  // 2. Delete specific email or bookmark
   const emailMatch = raw.match(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/);
-  if (emailMatch && hasSaveIntent) {
+  const urlMatch =
+    raw.match(/https?:\/\/[^\s"'<>]+/i) ||
+    raw.match(/\b(?:[a-z0-9-]+\.)+(?:com|net|org|io|dev|ai|app|co|me|edu|gov|sa|eg|info)(?:\/[^\s"'<>]*)?/i);
+
+  if (mentionsDelete && emailMatch) {
+    const emailAddr = emailMatch[0].toLowerCase();
+    return {
+      text: isAr
+        ? `🤖 [المحرك الداخلي] جاري البحث عن البريد **${emailAddr}** لحذفه...`
+        : `🤖 [Built-in Engine] Deleting email contact **${emailAddr}**...`,
+      action: "delete-email",
+      payload: { email: emailAddr },
+      modelUsed: LOCAL_BUILTIN_MODEL_ID
+    };
+  }
+
+  if (mentionsDelete && (urlMatch || norm.includes("موقع") || norm.includes("رابط") || norm.includes("bookmark"))) {
+    const cleanQuery = raw
+      .replace(/^(امسح|احذف|حذف|مسح|delete|remove)\s+(الموقع|الرابط|موقع|رابط|bookmark|link)?\s*/i, "")
+      .trim();
+    return {
+      text: isAr
+        ? `🤖 [المحرك الداخلي] جاري حذف الرابط المطابق لـ **${urlMatch ? urlMatch[0] : cleanQuery}**...`
+        : `🤖 [Built-in Engine] Removing bookmark matching **${urlMatch ? urlMatch[0] : cleanQuery}**...`,
+      action: "delete-bookmark",
+      payload: {
+        url: urlMatch ? normalizeHttpUrl(urlMatch[0]) : undefined,
+        title: cleanQuery || undefined,
+        permanent: mentionsPermanent
+      },
+      modelUsed: LOCAL_BUILTIN_MODEL_ID
+    };
+  }
+
+  // 3. Create Folder intent
+  const mentionsFolder = norm.includes("مجلد") || norm.includes("فولدر") || norm.includes("folder");
+  if (mentionsFolder && (hasSaveIntent || norm.includes("جديد"))) {
+    const folderType: "bookmark" | "email" | "all" =
+      norm.includes("ايميل") || norm.includes("بريد") || norm.includes("email")
+        ? "email"
+        : norm.includes("موقع") || norm.includes("روابط") || norm.includes("رابط") || norm.includes("bookmark")
+        ? "bookmark"
+        : "all";
+    const strippedName = raw
+      .replace(/.*?(مجلد|فولدر|folder)\s*(جديد|باسم|للروابط|للمواقع|للايميلات|للبريد)?\s*/i, "")
+      .replace(/["'«»]/g, "")
+      .trim();
+    const folderName = strippedName || (isAr ? "مجلد جديد" : "New Folder");
+    return {
+      text: isAr
+        ? `🤖 [المحرك الداخلي] جاري إنشاء مجلد **${folderName}** (النوع: ${folderType === "bookmark" ? "مواقع" : folderType === "email" ? "إيميلات" : "الكل"})...`
+        : `🤖 [Built-in Engine] Creating folder **${folderName}** (${folderType})...`,
+      action: "create-folder",
+      payload: { name: folderName, type: folderType },
+      modelUsed: LOCAL_BUILTIN_MODEL_ID
+    };
+  }
+
+  // 4. Create Tag intent
+  const mentionsTag = norm.includes("وسم") || norm.includes("تاج") || norm.includes("tag");
+  if (mentionsTag && hasSaveIntent) {
+    const strippedTag = raw
+      .replace(/.*?(وسم|تاج|tag)\s*(جديد|باسم)?\s*/i, "")
+      .replace(/["'#]/g, "")
+      .trim()
+      .split(/\s+/)[0];
+    if (strippedTag) {
+      return {
+        text: isAr
+          ? `🤖 [المحرك الداخلي] جاري إنشاء الوسم **#${strippedTag}**...`
+          : `🤖 [Built-in Engine] Creating tag **#${strippedTag}**...`,
+        action: "create-tag",
+        payload: { name: strippedTag.toLowerCase(), color: "#6366f1" },
+        modelUsed: LOCAL_BUILTIN_MODEL_ID
+      };
+    }
+  }
+
+  // 5. Save API Token intent (e.g. gsk_..., sk-..., ghp_..., hf_..., sbp_...)
+  const apiKeyMatch = raw.match(/\b(gsk_[A-Za-z0-9_-]{12,}|sk-[A-Za-z0-9_-]{12,}|ghp_[A-Za-z0-9_-]{12,}|hf_[A-Za-z0-9_-]{12,}|sb_[A-Za-z0-9_-]{12,})\b/);
+  if (apiKeyMatch || ((norm.includes("توكين") || norm.includes("مفتاح") || norm.includes("token") || norm.includes("api key")) && hasSaveIntent)) {
+    const tokenVal = apiKeyMatch?.[0] || "";
+    const provider = tokenVal.startsWith("gsk_")
+      ? "groq"
+      : tokenVal.startsWith("sk-")
+      ? "openai"
+      : tokenVal.startsWith("ghp_")
+      ? "github"
+      : tokenVal.startsWith("hf_")
+      ? "huggingface"
+      : norm.includes("supabase") || norm.includes("سبيس")
+      ? "supabase"
+      : "custom";
+    if (tokenVal) {
+      return {
+        text: isAr
+          ? `🤖 [المحرك الداخلي] جاري حفظ المفتاح (${provider.toUpperCase()}) داخل سجل التوكينات...`
+          : `🤖 [Built-in Engine] Saving ${provider.toUpperCase()} API key to Tokens Vault...`,
+        action: "save-token",
+        payload: {
+          name: `${provider.toUpperCase()} AI Key`,
+          provider,
+          tokenValue: tokenVal,
+          isActive: provider === "groq"
+        },
+        modelUsed: LOCAL_BUILTIN_MODEL_ID
+      };
+    }
+  }
+
+  // 6. Save Email intent
+  if (emailMatch && (hasSaveIntent || raw === emailMatch[0])) {
     const email = emailMatch[0].toLowerCase();
     const [localPart, domain] = email.split("@");
     const inferredName = localPart
@@ -325,7 +467,7 @@ export function runLocalChat(
 
     return {
       text: isAr
-        ? `🤖 [المحرك الداخلي] جاري حفظ البريد الإلكتروني **${email}** وتصنيفه تلقائياً...`
+        ? `🤖 [المحرك الداخلي] جاري تسجيل البريد الإلكتروني **${email}** وتصنيفه تلقائياً...`
         : `🤖 [Built-in Engine] Saving email contact **${email}** now...`,
       action: "save-email",
       payload: {
@@ -334,20 +476,20 @@ export function runLocalChat(
         domain,
         company,
         category,
-        tags: [company.toLowerCase(), "local-ai"].filter(Boolean)
+        tags: [company.toLowerCase(), "smart-ai"].filter(Boolean)
       },
       modelUsed: LOCAL_BUILTIN_MODEL_ID
     };
   }
 
-  if (urlMatch && (hasSaveIntent || raw === urlMatch[0])) {
-    const rawUrl = urlMatch[0];
-    const normalizedUrl = /^https?:\/\//i.test(rawUrl) ? rawUrl : `https://${rawUrl}`;
+  // 7. Save URL intent (handles bare URL or explicit save request)
+  if (urlMatch && (hasSaveIntent || raw === urlMatch[0] || norm.startsWith("سجل ") || norm.startsWith("احفظ "))) {
+    const normalizedUrl = normalizeHttpUrl(urlMatch[0]);
     const meta = analyzeUrlLocally(normalizedUrl, language);
     return {
       text: isAr
-        ? `🤖 [المحرك الداخلي] تم تحليل الرابط **${meta.title}** وتصنيفه (${meta.category})، جاري حفظه الآن...`
-        : `🤖 [Built-in Engine] Analyzed **${meta.title}** (${meta.category}). Saving bookmark now...`,
+        ? `🤖 [المحرك الداخلي] تم تحليل الموقع **${meta.title}** (${meta.category})، جاري تسجيله وحفظه الآن...`
+        : `🤖 [Built-in Engine] Analyzed **${meta.title}** (${meta.category}). Registering website now...`,
       action: "save-bookmark",
       payload: {
         url: normalizedUrl,
@@ -360,27 +502,7 @@ export function runLocalChat(
     };
   }
 
-  // 3. Delete broken links intent
-  const mentionsBroken =
-    norm.includes("مكسور") || norm.includes("بايظ") || norm.includes("معطل") || norm.includes("تالف") ||
-    norm.includes("broken") || norm.includes("dead");
-  const mentionsDelete =
-    norm.includes("امسح") || norm.includes("مسح") || norm.includes("احذف") || norm.includes("حذف") ||
-    norm.includes("نظف") || norm.includes("ازل") || norm.includes("delete") || norm.includes("remove") || norm.includes("clean");
-  const mentionsPermanent = norm.includes("نهائ") || norm.includes("forever") || norm.includes("permanent");
-
-  if (mentionsBroken && mentionsDelete) {
-    return {
-      text: isAr
-        ? `🤖 [المحرك الداخلي] جاري فحص الروابط المكسورة وحذفها${mentionsPermanent ? " نهائياً" : " ونقلها إلى سلة المهملات"}...`
-        : `🤖 [Built-in Engine] Scanning for broken links and ${mentionsPermanent ? "permanently deleting" : "moving to trash"}...`,
-      action: "delete-broken-links",
-      payload: { permanent: mentionsPermanent },
-      modelUsed: LOCAL_BUILTIN_MODEL_ID
-    };
-  }
-
-  // 4. Scan / audit links intent
+  // 8. Scan / audit links intent
   const mentionsAudit =
     norm.includes("افحص") || norm.includes("فحص") || norm.includes("تاكد") || norm.includes("شيك") ||
     norm.includes("scan") || norm.includes("audit") || norm.includes("check");
@@ -399,7 +521,7 @@ export function runLocalChat(
     };
   }
 
-  // 5. Merge duplicates intent
+  // 9. Merge duplicates intent
   const mentionsMerge =
     norm.includes("دمج") || norm.includes("ادمج") || norm.includes("مكرر") || norm.includes("تكرار") ||
     norm.includes("merge") || norm.includes("duplicate") || norm.includes("dedupe");
@@ -414,7 +536,29 @@ export function runLocalChat(
     };
   }
 
-  // 6. Stats / summary / count queries
+  // 10. Navigate / Open specific workspace tabs
+  if (norm.includes("سبيس") || norm.includes("supabase")) {
+    return {
+      text: isAr
+        ? "🗄️ [المحرك الداخلي] جاري فتح مستكشف قاعدة بيانات Supabase المباشر..."
+        : "🗄️ [Built-in Engine] Opening Supabase Live Explorer...",
+      action: "navigate",
+      payload: { section: "supabase_explorer" },
+      modelUsed: LOCAL_BUILTIN_MODEL_ID
+    };
+  }
+  if (norm.includes("كود") && (norm.includes("برنامج") || norm.includes("تحميل") || norm.includes("داونلود") || norm.includes("برومبت"))) {
+    return {
+      text: isAr
+        ? "💻 [المحرك الداخلي] جاري فتح استوديو كود البرنامج والبرومبتات والتحميل..."
+        : "💻 [Built-in Engine] Opening Code & Prompts Studio...",
+      action: "navigate",
+      payload: { section: "code_studio" },
+      modelUsed: LOCAL_BUILTIN_MODEL_ID
+    };
+  }
+
+  // 11. Stats / summary / count queries
   const wantsStats =
     norm.includes("كم") || norm.includes("احصائ") || norm.includes("ملخص") || norm.includes("تقرير") ||
     norm.includes("عدد") || norm.includes("حاله") || norm.includes("بيانات") ||
@@ -425,23 +569,16 @@ export function runLocalChat(
   const disposableCount = emails.filter((e) => e.isDisposable).length;
   const verifiedEmailsCount = emails.filter((e) => e.verified).length;
 
-  const uniqueUrls = new Set(bookmarks.map((b) => b.url.trim().toLowerCase()));
-  const dupBookmarks = Math.max(0, bookmarks.length - uniqueUrls.size);
-  const uniqueEmails = new Set(emails.map((e) => e.email.trim().toLowerCase()));
-  const dupEmails = Math.max(0, emails.length - uniqueEmails.size);
-
   if (wantsStats) {
     const text = isAr
-      ? `📊 **تقرير مساحتك (عبر المحرك الذكي الداخلي):**\n` +
-        `• إجمالي الروابط المحفوظة: **${bookmarks.length}** (المفضلة: **${favBookmarksCount}** | المكسورة: **${brokenCount}**)\n` +
-        `• إجمالي الإيميلات وجهات الاتصال: **${emails.length}** (الموثقة: **${verifiedEmailsCount}** | المؤقتة: **${disposableCount}**)\n` +
-        `• التكرارات القابلة للدمج: **${dupBookmarks}** روابط + **${dupEmails}** إيميلات\n\n` +
-        `💡 يمكنك كتابة: "افحص الروابط" أو "ادمج المكرر" أو لصق أي رابط لحفظه فوراً.`
-      : `📊 **Workspace Report (Built-in Local Engine):**\n` +
+      ? `📊 **تقرير مساحتك الشامل:**\n` +
+        `• المواقع المحفوظة: **${bookmarks.length}** (المفضلة: **${favBookmarksCount}** | المكسورة: **${brokenCount}**)\n` +
+        `• الإيميلات: **${emails.length}** (الموثقة: **${verifiedEmailsCount}** | المؤقتة: **${disposableCount}**)\n` +
+        `• المجلدات: **${folders.length}** | الوسوم: **${tags.length}** | البرومبتات: **${prompts.length}** | التوكينات: **${tokens.length}**`
+      : `📊 **Workspace Summary:**\n` +
         `• Bookmarks: **${bookmarks.length}** (Favorites: **${favBookmarksCount}** | Broken: **${brokenCount}**)\n` +
         `• Emails: **${emails.length}** (Verified: **${verifiedEmailsCount}** | Disposable: **${disposableCount}**)\n` +
-        `• Mergeable Duplicates: **${dupBookmarks}** links + **${dupEmails}** emails\n\n` +
-        `💡 Try saying "scan links", "merge duplicates", or paste a URL to save it.`;
+        `• Folders: **${folders.length}** | Tags: **${tags.length}** | Prompts: **${prompts.length}** | Tokens: **${tokens.length}**`;
 
     return {
       text,
@@ -451,17 +588,31 @@ export function runLocalChat(
     };
   }
 
-  // 7. Semantic search over workspace items
+  // 12. Comprehensive Search across Bookmarks, Emails, Folders, Prompts, Tokens
   const searchResult = naturalSearchLocally(raw, bookmarks, emails);
-  if (searchResult.bookmarkIds.length > 0 || searchResult.emailIds.length > 0) {
-    const matchedBookmarks = bookmarks.filter((b) => searchResult.bookmarkIds.includes(b.id)).slice(0, 5);
+  const matchingFolders = folders.filter((f) => normalizeArabicAndText(f.name).includes(norm));
+  const matchingPrompts = prompts.filter((p) =>
+    normalizeArabicAndText(`${p.titleAr} ${p.titleEn} ${p.promptText}`).includes(norm)
+  );
+  const matchingTokens = tokens.filter((tk) =>
+    normalizeArabicAndText(`${tk.name} ${tk.provider} ${tk.model || ""}`).includes(norm)
+  );
+
+  if (
+    searchResult.bookmarkIds.length > 0 ||
+    searchResult.emailIds.length > 0 ||
+    matchingFolders.length > 0 ||
+    matchingPrompts.length > 0 ||
+    matchingTokens.length > 0
+  ) {
+    const matchedBookmarks = bookmarks.filter((b) => searchResult.bookmarkIds.includes(b.id)).slice(0, 6);
     const matchedEmails = emails.filter((e) => searchResult.emailIds.includes(e.id)).slice(0, 5);
 
     const lines: string[] = [];
     lines.push(
       isAr
-        ? `🔍 **نتائج البحث الذكي من مساحتك (${searchResult.bookmarkIds.length} رابط، ${searchResult.emailIds.length} إيميل):**`
-        : `🔍 **Local Smart Matches (${searchResult.bookmarkIds.length} links, ${searchResult.emailIds.length} emails):**`
+        ? `🔍 **نتائج البحث الشامل (${matchedBookmarks.length} موقع، ${matchedEmails.length} إيميل، ${matchingFolders.length} مجلد، ${matchingPrompts.length} برومبت):**`
+        : `🔍 **Workspace Search Results (${matchedBookmarks.length} sites, ${matchedEmails.length} emails, ${matchingFolders.length} folders, ${matchingPrompts.length} prompts):**`
     );
     for (const b of matchedBookmarks) {
       lines.push(`• 🔗 **${b.title}** — ${b.url} [${b.category}]`);
@@ -469,33 +620,42 @@ export function runLocalChat(
     for (const e of matchedEmails) {
       lines.push(`• 📧 **${e.name || e.email}** — ${e.email}${e.company ? ` (${e.company})` : ""}`);
     }
+    for (const f of matchingFolders) {
+      lines.push(`• 📁 **${f.name}** (${f.type})`);
+    }
+    for (const p of matchingPrompts.slice(0, 3)) {
+      lines.push(`• ✨ **${isAr ? p.titleAr : p.titleEn}**`);
+    }
+    for (const tk of matchingTokens.slice(0, 3)) {
+      lines.push(`• 🔑 **${tk.name}** (${tk.provider})`);
+    }
 
     return {
       text: lines.join("\n"),
-      action: "none",
-      payload: null,
+      action: "search-workspace",
+      payload: {
+        query: raw,
+        bookmarkIds: searchResult.bookmarkIds,
+        emailIds: searchResult.emailIds
+      },
       modelUsed: LOCAL_BUILTIN_MODEL_ID
     };
   }
 
-  // 8. Helpful fallback guide
+  // 13. Helpful fallback guide
   const helpText = isAr
-    ? `🤖 **أهلاً بك! أنا المحرك الذكي الداخلي (أعمل بالكامل داخل البرنامج بدون الحاجة لمفتاح خارجي أو إنترنت):**\n` +
-      `لديك حالياً **${bookmarks.length}** رابط و **${emails.length}** بريد إلكتروني.\n\n` +
-      `جرب أحد هذه الأوامر المباشرة:\n` +
-      `• "احفظ رابط https://n8n.io" — لإضافة وتحليل أي موقع فوراً\n` +
-      `• "أضف إيميل name@company.com" — لحفظ جهة اتصال\n` +
-      `• "افحص الروابط" أو "امسح الروابط المكسورة"\n` +
-      `• "ادمج التكرارات" أو "اعرض ملخص إحصائياتي"\n` +
-      `• اكتب أي كلمة بحث (مثل: تقنية، عمل، github) للبحث داخل بياناتك.`
-    : `🤖 **Built-in Local AI Assistant Ready (Zero external key required):**\n` +
-      `You currently have **${bookmarks.length}** bookmarks and **${emails.length}** emails.\n\n` +
-      `Try direct commands:\n` +
-      `• "Save link https://n8n.io"\n` +
+    ? `🤖 **المساعد الذكي الشامل جاهز! يمكنك أن تطلب مني أي شيء مثل:**\n` +
+      `• "سجل موقع youtube.com" أو لصق أي رابط لحفظه فوراً\n` +
+      `• "أضف إيميل name@company.com" لحفظ جهة اتصال\n` +
+      `• "أنشئ مجلد مواقع جديد باسم أدوات التصميم"\n` +
+      `• "احذف رابط example.com" أو "امسح الروابط المكسورة"\n` +
+      `• "ابحث عن github" أو "افتح قاعدة بيانات سبيس" أو "افتح كود البرنامج"`
+    : `🤖 **Full Workspace AI Ready! Try commands like:**\n` +
+      `• "Save website youtube.com" or paste any URL\n` +
       `• "Add email name@company.com"\n` +
-      `• "Scan links" or "Delete broken links"\n` +
-      `• "Merge duplicates" or "Show stats"\n` +
-      `• Type any topic/domain keyword to search your saved data.`;
+      `• "Create folder for bookmarks called Design Tools"\n` +
+      `• "Delete broken links" or "Search for github"\n` +
+      `• "Open Supabase explorer" or "Open source code studio"`;
 
   return {
     text: helpText,

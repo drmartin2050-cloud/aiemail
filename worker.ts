@@ -736,7 +736,18 @@ export default {
       // 3. AI Chat
       if (pathname === "/api/ai/chat" || pathname === "/api/gemini/chat") {
         const body = await readJsonBody(request);
-        const { messages, bookmarks = [], emails = [], language = "ar", model = "auto" } = body;
+        const {
+          messages,
+          bookmarks = [],
+          emails = [],
+          folders = [],
+          tags = [],
+          prompts = [],
+          tokens = [],
+          language = "ar",
+          model = "auto",
+          systemPromptOverride
+        } = body;
         if (!Array.isArray(messages) || messages.length === 0) {
           return json({ error: "Missing transcript history" }, 400);
         }
@@ -744,17 +755,23 @@ export default {
         if (!groqKey) return json({ error: "GROQ_API_KEY is not configured." }, 503);
 
         const bSummary = bookmarks
-          .map((b: any) => `- ${b.title || "Untitled"}: URL: ${b.url}, Cat: ${b.category}, ID: ${b.id}`)
+          .map((b: any) => `- ${b.title || "Untitled"}: URL: ${b.url}, Cat: ${b.category}, FolderId: ${b.folderId || "none"}, ID: ${b.id}`)
           .join("\n");
         const eSummary = emails
-          .map((e: any) => `- ${e.name || "NoName"}: Mail: ${e.email}, Comp: ${e.company || "None"}, ID: ${e.id}`)
+          .map((e: any) => `- ${e.name || "NoName"}: Mail: ${e.email}, Comp: ${e.company || "None"}, FolderId: ${e.folderId || "none"}, ID: ${e.id}`)
           .join("\n");
+        const fSummary = Array.isArray(folders)
+          ? folders.map((f: any) => `- ${f.name} (ID: ${f.id}, Type: ${f.type})`).join("\n")
+          : "";
 
-        const sys = `You are a helpful full-stack bookmarks & email portfolio supervisor. Reply in ${
-          language === "ar" ? "Arabic (العربية)" : "English"
-        }. Output STRICT JSON: { "text": "...", "action": "save-bookmark"|"save-email"|"merge-duplicates"|"delete-broken-links"|"audit-links"|"none", "payload": object|null }.\nBOOKMARKS:\n${
+        const baseSys =
+          typeof systemPromptOverride === "string" && systemPromptOverride.trim()
+            ? systemPromptOverride.trim()
+            : `You are a full-capability Smart Workspace AI Controller. Output STRICT JSON: { "text": "...", "action": "save-bookmark"|"save-email"|"save-token"|"create-folder"|"create-tag"|"save-prompt"|"delete-bookmark"|"delete-email"|"move-to-folder"|"search-workspace"|"merge-duplicates"|"delete-broken-links"|"audit-links"|"navigate"|"none", "payload": object|null }.`;
+
+        const sys = `${baseSys}\nReply in ${language === "ar" ? "Arabic (العربية)" : "English"}.\nBOOKMARKS:\n${
           bSummary || "None"
-        }\nCONTACTS:\n${eSummary || "None"}`;
+        }\nCONTACTS:\n${eSummary || "None"}\nFOLDERS:\n${fSummary || "None"}\nTAGS: ${JSON.stringify(tags)}\nPROMPTS: ${JSON.stringify(prompts)}\nTOKENS: ${JSON.stringify(tokens)}`;
 
         const { content, modelUsed } = await callGroqChat({
           apiKey: groqKey,

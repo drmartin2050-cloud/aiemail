@@ -3,8 +3,10 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { Bookmark, EmailContact, CategoryType } from "../types";
+import { Bookmark, EmailContact, CategoryType, Folder, Tag, AIPrompt, ApiToken } from "../types";
 import { trackedFetch } from "./telemetry";
+import { normalizeHttpUrl, buildFaviconForUrl } from "./db";
+import { getEffectiveSystemPrompt } from "./promptRegistry";
 import {
   LOCAL_BUILTIN_MODEL_ID,
   analyzeUrlLocally,
@@ -29,7 +31,7 @@ const VALID_CATEGORIES = new Set<string>(["WORK", "STUDY", "TECH", "ENTERTAINMEN
 
 export function getDomain(url: string): string {
   try {
-    const u = new URL(url);
+    const u = new URL(normalizeHttpUrl(url));
     return u.hostname.replace(/^www\./, "");
   } catch {
     return "example.com";
@@ -44,6 +46,13 @@ export interface EmailVerificationResult {
   domain: string;
   company: string;
   nameHeuristic?: string;
+}
+
+export interface ChatWorkspaceContext {
+  folders?: Folder[];
+  tags?: Tag[];
+  prompts?: AIPrompt[];
+  tokens?: ApiToken[];
 }
 
 function getActiveGroqToken(): string {
@@ -166,7 +175,6 @@ async function postBackendOrDetectStatic<T>(
     const contentType = response.headers.get("content-type") || "";
     const isJson = contentType.includes("application/json");
 
-    // Static hosts (Vercel static / Netlify / GitHub Pages / Cloudflare Pages) return 404, 405, or HTML index.html
     if (!isJson && (response.status === 404 || response.status === 405 || response.ok)) {
       return { mode: "static-host" };
     }
@@ -183,7 +191,6 @@ async function postBackendOrDetectStatic<T>(
     }
     return { mode: "backend", data: data as T };
   } catch (err: any) {
-    // Only fall back to direct client Groq call on network/static-routing errors, not explicit 4xx/5xx API errors
     if (err instanceof TypeError || String(err?.message || "").includes("Failed to fetch")) {
       return { mode: "static-host" };
     }
@@ -201,7 +208,7 @@ async function callDirectGroq(opts: {
   const apiKey = getActiveGroqToken();
   if (!apiKey) {
     throw new Error(
-      "الخادم الخلفي (/api/ai) غير متاح على هذه الاستضافة الثابتة، ولا يوجد مفتاح Groq نشط في خزنة التوكينات. أضف مفتاح Groq مجاني من خزنة التوكينات أو انشر التطبيق مع خادم Node.js و GROQ_API_KEY."
+      "الخادم الخلفي (/api/ai) غير متاح أو بدون مفتاح، ولا يوجد مفتاح Groq نشط في خزنة التوكينات."
     );
   }
 
@@ -344,12 +351,19 @@ export class AIService {
   }
 
   static async analyzeUrl(
-    url: string,
+    rawUrl: string,
     language: string = "ar"
   ): Promise<{ title: string; description: string; category: CategoryType; tags: string[]; faviconUrl: string }> {
+    const url = normalizeHttpUrl(rawUrl);
+    if (!url) {
+      return analyzeUrlLocally(rawUrl, language);
+    }
+
     if (isLocalBuiltinPreferred()) {
       return analyzeUrlLocally(url, language);
     }
+
+    const customSystem = getEffectiveSystemPrompt("url_analyzer");
 
     try {
       const res = await postBackendOrDetectStatic<{
@@ -358,25 +372,24 @@ export class AIService {
         category: CategoryType;
         tags: string[];
         faviconUrl: string;
-      }>("/api/ai/analyze-url", { url, language });
+      }>("/api/ai/analyze-url", { url, language, systemPromptOverride: customSystem });
 
       if (res.mode === "backend") {
-        return res.data;
+        return {
+          ...res.data,
+          faviconUrl: res.data.faviconUrl || buildFaviconForUrl(url) || ""
+        };
       }
 
       const host = getDomain(url);
       const prompt = `Analyze this URL address: "${url}".
-Suggest appropriate metadata for a bookmarks manager in valid JSON format with these exact keys:
-"title": (string, concise page title in ${language === "ar" ? "Arabic" : "English"}),
-"description": (string, brief meta description summarizing why to visit in ${language === "ar" ? "Arabic" : "English"}),
-"category": (string, strictly must be one of: "WORK", "STUDY", "TECH", "ENTERTAINMENT", "OTHER"),
-"tags": (array of strings, 3-4 lowercase keyword tags matching this site).
+Reply in ${language === "ar" ? "Arabic" : "English"}.
 Return ONLY raw JSON.`;
 
       const { content } = await callDirectGroq({
         jsonMode: true,
         messages: [
-          { role: "system", content: "You are a precise bookmark metadata analyzer. Always reply in valid JSON." },
+          { role: "system", content: customSystem },
           { role: "user", content: prompt }
         ]
       });
@@ -386,7 +399,7 @@ Return ONLY raw JSON.`;
         description: parsed.description || "Synthesized bookmark link summary.",
         category: normalizeCategory(parsed.category),
         tags: Array.isArray(parsed.tags) ? parsed.tags : ["web"],
-        faviconUrl: `https://www.google.com/s2/favicons?domain=${host}&sz=128`
+        faviconUrl: buildFaviconForUrl(url) || `https://www.google.com/s2/favicons?domain=${host}&sz=128`
       };
     } catch {
       return analyzeUrlLocally(url, language);
@@ -420,10 +433,12 @@ Return ONLY raw JSON.`;
       return naturalSearchLocally(query, bookmarks, emails);
     }
 
+    const customSystem = getEffectiveSystemPrompt("natural_search");
+
     try {
       const res = await postBackendOrDetectStatic<{ bookmarkIds: string[]; emailIds: string[] }>(
         "/api/ai/natural-search",
-        { query, bookmarks, emails, language }
+        { query, bookmarks, emails, language, systemPromptOverride: customSystem }
       );
 
       if (res.mode === "backend") {
@@ -433,19 +448,15 @@ Return ONLY raw JSON.`;
         };
       }
 
-      const prompt = `You are a semantic query matching helper.
-The user is searching for: "${query}".
-We have saved databases of:
+      const prompt = `Query: "${query}".
 - BOOKMARKS: ${JSON.stringify(bookmarks.map((b) => ({ id: b.id, title: b.title, desc: b.description, url: b.url, cat: b.category, tags: b.tags, favorite: b.favorite })))}
-- EMAILS: ${JSON.stringify(emails.map((e) => ({ id: e.id, name: e.name, email: e.email, comp: e.company, tags: e.tags, favorite: e.favorite })))}
-
-Provide strictly valid JSON with keys "bookmarkIds" and "emailIds" (string arrays).`;
+- EMAILS: ${JSON.stringify(emails.map((e) => ({ id: e.id, name: e.name, email: e.email, comp: e.company, tags: e.tags, favorite: e.favorite })))}`;
 
       const { content } = await callDirectGroq({
         model: FAST_GROQ_MODEL,
         jsonMode: true,
         messages: [
-          { role: "system", content: "You are a semantic search engine. Always reply in valid JSON." },
+          { role: "system", content: customSystem },
           { role: "user", content: prompt }
         ]
       });
@@ -464,66 +475,110 @@ Provide strictly valid JSON with keys "bookmarkIds" and "emailIds" (string array
     bookmarks: Bookmark[],
     emails: EmailContact[],
     language: string = "ar",
-    model: string = "auto"
+    model: string = "auto",
+    context: ChatWorkspaceContext = {}
   ): Promise<{ text: string; action?: string; payload?: any; modelUsed?: string }> {
     if (isLocalBuiltinPreferred(model)) {
-      return runLocalChat(messages, bookmarks, emails, language);
+      return runLocalChat(messages, bookmarks, emails, language, context);
     }
 
-    const res = await postBackendOrDetectStatic<{
-      text: string;
-      action?: string;
-      payload?: any;
-      modelUsed?: string;
-    }>("/api/ai/chat", { messages, bookmarks, emails, language, model });
+    const customSystem = getEffectiveSystemPrompt("assistant_master");
+    // Strip actual token secrets before passing workspace context to external LLMs
+    const safeTokenSummaries = (context.tokens || []).map((tk) => ({
+      id: tk.id,
+      name: tk.name,
+      provider: tk.provider,
+      environment: tk.environment,
+      isActive: tk.isActive
+    }));
+    const folderSummaries = (context.folders || []).map((f) => ({
+      id: f.id,
+      name: f.name,
+      type: f.type
+    }));
+    const tagSummaries = (context.tags || []).map((tg) => ({
+      id: tg.id,
+      name: tg.name,
+      color: tg.color
+    }));
+    const promptSummaries = (context.prompts || []).map((p) => ({
+      id: p.id,
+      titleAr: p.titleAr,
+      titleEn: p.titleEn,
+      targetProvider: p.targetProvider
+    }));
 
-    if (res.mode === "backend") {
-      return res.data;
-    }
-
-    const bSummary = bookmarks
-      .map((b) => `- ${b.title || "Untitled"}: URL: ${b.url}, Cat: ${b.category}, Tags: ${(b.tags || []).join(",")}, Fav: ${b.favorite}, Broken: ${Boolean(b.isBroken)}, ID: ${b.id}`)
-      .join("\n");
-    const eSummary = emails
-      .map((e) => `- ${e.name || "NoName"}: Mail: ${e.email}, Comp: ${e.company || "None"}, Priority: ${e.priority}, ID: ${e.id}`)
-      .join("\n");
-
-    const systemInstruction = `You are a helpful full-stack bookmarks & email portfolio supervisor powered by Groq.
-The primary language is ${language === "ar" ? "Arabic (العربية)" : "English"}. Respond in this language clearly.
-You MUST output STRICT valid JSON matching this schema:
-{
-  "text": "Confirmation or response message to the user in ${language === "ar" ? "Arabic" : "English"}",
-  "action": "save-bookmark" | "save-email" | "merge-duplicates" | "delete-broken-links" | "audit-links" | "none",
-  "payload": <object or null>
-}
-BOOKMARKS DATASET:\n${bSummary || "No active bookmarks recorded yet."}
-CONTACTS DATASET:\n${eSummary || "No contacts saved yet."}
-Always return strictly valid JSON.`;
-
-    const { content, modelUsed } = await callDirectGroq({
-      model,
-      jsonMode: true,
-      messages: [
-        { role: "system", content: systemInstruction },
-        ...messages.map((m) => ({
-          role: (m.role === "user" ? "user" : "assistant") as "user" | "assistant",
-          content: String(m.content || "")
-        }))
-      ]
-    });
-
-    let parsed: any = {};
     try {
-      parsed = extractJsonObject(content);
+      const res = await postBackendOrDetectStatic<{
+        text: string;
+        action?: string;
+        payload?: any;
+        modelUsed?: string;
+      }>("/api/ai/chat", {
+        messages,
+        bookmarks,
+        emails,
+        folders: folderSummaries,
+        tags: tagSummaries,
+        prompts: promptSummaries,
+        tokens: safeTokenSummaries,
+        language,
+        model,
+        systemPromptOverride: customSystem
+      });
+
+      if (res.mode === "backend") {
+        return res.data;
+      }
+
+      const bSummary = bookmarks
+        .map((b) => `- ${b.title || "Untitled"}: URL: ${b.url}, Cat: ${b.category}, FolderId: ${b.folderId || "none"}, Tags: ${(b.tags || []).join(",")}, Fav: ${b.favorite}, Broken: ${Boolean(b.isBroken)}, ID: ${b.id}`)
+        .join("\n");
+      const eSummary = emails
+        .map((e) => `- ${e.name || "NoName"}: Mail: ${e.email}, Comp: ${e.company || "None"}, FolderId: ${e.folderId || "none"}, Priority: ${e.priority}, ID: ${e.id}`)
+        .join("\n");
+      const fSummary = folderSummaries
+        .map((f) => `- Folder "${f.name}" (ID: ${f.id}, Type: ${f.type})`)
+        .join("\n");
+
+      const systemInstruction = `${customSystem}
+Primary user language: ${language === "ar" ? "Arabic (العربية)" : "English"}.
+BOOKMARKS:\n${bSummary || "None"}
+EMAILS:\n${eSummary || "None"}
+FOLDERS:\n${fSummary || "None"}
+TAGS: ${JSON.stringify(tagSummaries)}
+PROMPTS: ${JSON.stringify(promptSummaries)}
+TOKENS: ${JSON.stringify(safeTokenSummaries)}
+Always return STRICT valid JSON.`;
+
+      const { content, modelUsed } = await callDirectGroq({
+        model,
+        jsonMode: true,
+        messages: [
+          { role: "system", content: systemInstruction },
+          ...messages.map((m) => ({
+            role: (m.role === "user" ? "user" : "assistant") as "user" | "assistant",
+            content: String(m.content || "")
+          }))
+        ]
+      });
+
+      let parsed: any = {};
+      try {
+        parsed = extractJsonObject(content);
+      } catch {
+        parsed = { text: content, action: "none", payload: null };
+      }
+      return {
+        text: parsed.text || (language === "ar" ? "تمت العملية بنجاح." : "Completed."),
+        action: parsed.action || "none",
+        payload: parsed.payload || null,
+        modelUsed
+      };
     } catch {
-      parsed = { text: content, action: "none", payload: null };
+      // Seamless automatic fallback to Built-in Local Engine if external AI key is absent or network fails
+      return runLocalChat(messages, bookmarks, emails, language, context);
     }
-    return {
-      text: parsed.text || (language === "ar" ? "تمت العملية بنجاح." : "Completed."),
-      action: parsed.action || "none",
-      payload: parsed.payload || null,
-      modelUsed
-    };
   }
 
   static async fixBrokenUrl(
@@ -535,29 +590,26 @@ Always return strictly valid JSON.`;
       return fixBrokenUrlLocally(url, title, language);
     }
 
+    const customSystem = getEffectiveSystemPrompt("broken_link_fixer");
+
     try {
       const res = await postBackendOrDetectStatic<{
         diagnosis: string;
         suggestions: { url: string; label: string }[];
-      }>("/api/ai/fix-broken-url", { url, title, language });
+      }>("/api/ai/fix-broken-url", { url, title, language, systemPromptOverride: customSystem });
 
       if (res.mode === "backend") {
         return res.data;
       }
 
       const isAr = language === "ar";
-      const prompt = `Broken URL: "${url}", Title: "${title}".
-Return valid JSON:
-{
-  "diagnosis": "1-2 sentences in ${isAr ? "Arabic" : "English"}",
-  "suggestions": [{ "url": "https://...", "label": "short label in ${isAr ? "Arabic" : "English"}" }]
-}`;
+      const prompt = `Broken URL: "${url}", Title: "${title}". Reply in ${isAr ? "Arabic" : "English"}.`;
 
       const { content } = await callDirectGroq({
         model: FAST_GROQ_MODEL,
         jsonMode: true,
         messages: [
-          { role: "system", content: "You are a URL diagnostics expert. Always return valid JSON." },
+          { role: "system", content: customSystem },
           { role: "user", content: prompt }
         ]
       });
@@ -576,8 +628,13 @@ Return valid JSON:
       return translateTextLocally(text);
     }
 
+    const customSystem = getEffectiveSystemPrompt("prompt_translator");
+
     try {
-      const res = await postBackendOrDetectStatic<{ translatedText: string }>("/api/ai/translate", { text });
+      const res = await postBackendOrDetectStatic<{ translatedText: string }>("/api/ai/translate", {
+        text,
+        systemPromptOverride: customSystem
+      });
       if (res.mode === "backend") {
         return res.data.translatedText || "";
       }
@@ -586,7 +643,7 @@ Return valid JSON:
         model: FAST_GROQ_MODEL,
         jsonMode: false,
         messages: [
-          { role: "system", content: "Translate accurately to Arabic or English (whichever is the opposite of the input). Return ONLY the translated text." },
+          { role: "system", content: customSystem },
           { role: "user", content: text }
         ]
       });
@@ -622,7 +679,7 @@ Return valid JSON:
         };
       }
     } catch {
-      // Fallback to direct Groq check below if Groq provider
+      // Fallback to direct Groq check below
     }
 
     if (payload.provider === "groq" && payload.tokenValue.trim()) {
@@ -681,7 +738,7 @@ Return valid JSON:
         };
       }
     } catch {
-      // Fall through to direct Groq model query if backend unavailable
+      // Fall through to direct Groq model query
     }
 
     const apiKey = customApiKey?.trim() || getActiveGroqToken();

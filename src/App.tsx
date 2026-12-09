@@ -4,7 +4,7 @@
  */
 
 import React, { useState, useEffect, useCallback } from "react";
-import { ThemeProvider, useTheme } from "./contexts/ThemeContext";
+import { ThemeProvider } from "./contexts/ThemeContext";
 import { LanguageProvider, useLanguage } from "./contexts/LanguageContext";
 import { FirebaseProvider } from "./contexts/FirebaseContext";
 import { useWorkspace } from "./hooks/useWorkspace";
@@ -15,6 +15,8 @@ import { SearchBar } from "./components/common/SearchBar";
 import { AIChatbot } from "./components/common/AIChatbot";
 import { AutomatedBackupPrompt } from "./components/common/AutomatedBackupPrompt";
 import { AppErrorBoundary } from "./components/common/AppErrorBoundary";
+import { PasswordGate } from "./components/common/PasswordGate";
+import { RegistrationsTabs, REGISTRATION_SECTION_IDS } from "./components/common/RegistrationsTabs";
 
 // Modals
 import { AddBookmarkModal } from "./components/bookmarks/AddBookmarkModal";
@@ -35,20 +37,20 @@ import { TokensVaultPage } from "./pages/TokensVaultPage";
 import { DataHubPage } from "./pages/DataHubPage";
 import { N8nWorkflowsPage } from "./pages/N8nWorkflowsPage";
 import { AppearanceStudioPage } from "./pages/AppearanceStudioPage";
+import { SupabaseExplorerPage } from "./pages/SupabaseExplorerPage";
+import { CodeAndPromptsStudioPage } from "./pages/CodeAndPromptsStudioPage";
 import { fireN8nEvent } from "./services/n8n";
 
 // Cards
 import { BookmarkCard } from "./components/bookmarks/BookmarkCard";
-import { EmailCard } from "./components/emails/EmailCard";
 
 import { Bookmark, EmailContact, CategoryType } from "./types";
-import { Plus, FolderPlus, TagIcon, Sparkles, Filter, X, Trash2, AlertTriangle } from "lucide-react";
+import { Plus, FolderPlus, Tag as TagIcon, Filter, X, Trash2, AlertTriangle, FolderOpen } from "lucide-react";
 
-function WorkspaceApp() {
+function WorkspaceApp({ onLockApp }: { onLockApp: () => void }) {
   const { language, t, dir } = useLanguage();
-  const { theme } = useTheme();
-  
-  // Workspace Data & Operations Hook
+  const isAr = language === "ar";
+
   const {
     bookmarks,
     emails,
@@ -59,6 +61,11 @@ function WorkspaceApp() {
     trashBookmarks,
     trashEmails,
     loading,
+    effectiveUserId,
+    supabaseState,
+    refreshSupabaseStatus,
+    pushAllToSupabase,
+    pullAllFromSupabase,
     refreshAll,
     saveBookmark,
     deleteBookmark,
@@ -86,14 +93,20 @@ function WorkspaceApp() {
     mergeDuplicates
   } = useWorkspace();
 
-  // Active View Panel Layout
+  // Active View Panel Layout (Original Sidebar + Main interface preserved)
   const [activeSection, setActiveSection] = useState<string>("dashboard");
+
+  // Sub-tab exclusively inside the Bookmarks list view
+  const [bookmarkSubTab, setBookmarkSubTab] = useState<
+    "all" | "favorites" | "broken" | CategoryType
+  >("all");
 
   // Dynamic self-syncing active SSO email state
   const [activeSsoEmail, setActiveSsoEmail] = useState("");
   useEffect(() => {
     const syncSsoEmail = () => {
-      const email = localStorage.getItem("sm_sso_active_email") || localStorage.getItem("sm_sso_email") || "";
+      const email =
+        localStorage.getItem("sm_sso_active_email") || localStorage.getItem("sm_sso_email") || "";
       setActiveSsoEmail(email);
     };
     syncSsoEmail();
@@ -119,8 +132,9 @@ function WorkspaceApp() {
   const [tModalOpen, setTModalOpen] = useState(false);
   const [fixingBookmark, setFixingBookmark] = useState<Bookmark | null>(null);
 
-  // inline addition form states
+  // Inline addition form states
   const [newFolderName, setNewFolderName] = useState("");
+  const [newFolderType, setNewFolderType] = useState<"bookmark" | "email" | "all">("bookmark");
   const [newTagName, setNewTagName] = useState("");
   const [newTagColor, setNewTagColor] = useState("#6366f1");
 
@@ -132,20 +146,16 @@ function WorkspaceApp() {
   const [auditingBookmarks, setAuditingBookmarks] = useState(false);
   const [bookmarksStatusNotice, setBookmarksStatusNotice] = useState<string | null>(null);
 
-  // KEYBOARD ACCESSIBILITY LISTENERS
   useEffect(() => {
     const handleGlobalShortcuts = (e: KeyboardEvent) => {
-      // Ctrl + D -> Add Bookmark
       if (e.ctrlKey && e.key.toLowerCase() === "d") {
         e.preventDefault();
         handleAddBookmarkClick();
       }
-      // Ctrl + Shift + E -> Add Contact email
       if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === "e") {
         e.preventDefault();
         handleAddEmailClick();
       }
-      // Ctrl + F -> Focus search input
       if (e.ctrlKey && e.key.toLowerCase() === "f") {
         e.preventDefault();
         const sInput = document.getElementById("universal_search_input");
@@ -157,25 +167,27 @@ function WorkspaceApp() {
     return () => window.removeEventListener("keydown", handleGlobalShortcuts);
   }, []);
 
-  // Filter calculations
+  // Strict folder lookup for folder-type isolation
+  const selectedFolderObj = selectedFolderId
+    ? folders.find((f) => f.id === selectedFolderId) || null
+    : null;
+
+  // Strict filter calculations
   const filteredBookmarks = bookmarks.filter((b) => {
-    // 1. Keyword searches
     if (searchedBookmarkIds !== null && !searchedBookmarkIds.includes(b.id)) {
       return false;
     }
-    // 2. Active folder filter
-    if (selectedFolderId !== null && b.folderId !== selectedFolderId) {
-      return false;
+    if (selectedFolderId !== null) {
+      // An email-only folder never matches bookmarks; empty folders strictly yield 0
+      if (selectedFolderObj?.type === "email") return false;
+      if (b.folderId !== selectedFolderId) return false;
     }
-    // 3. Category Filter
     if (selectedCategory !== null && b.category !== selectedCategory) {
       return false;
     }
-    // 4. Tag Filter
     if (selectedTag !== null && !b.tags.includes(selectedTag)) {
       return false;
     }
-    // 5. Smart Filters
     if (smartFilter === "favorites" && !b.favorite) {
       return false;
     }
@@ -183,29 +195,34 @@ function WorkspaceApp() {
       return false;
     }
     if (smartFilter === "disposable") {
-      return false; // Bookmarks don't have disposable checks
+      return false;
     }
     return true;
   });
 
+  // Scoped sub-tab filtering inside Bookmarks list view
+  const tabFilteredBookmarks = filteredBookmarks.filter((b) => {
+    if (bookmarkSubTab === "all") return true;
+    if (bookmarkSubTab === "favorites") return b.favorite;
+    if (bookmarkSubTab === "broken") return Boolean(b.isBroken);
+    return b.category === bookmarkSubTab;
+  });
+
   const filteredEmails = emails.filter((em) => {
-    // 1. Keyword search list
     if (searchedEmailIds !== null && !searchedEmailIds.includes(em.id)) {
       return false;
     }
-    // 2. Active Folder filter matches Category for contacts
-    if (selectedFolderId !== null && em.folderId !== selectedFolderId) {
-      return false;
+    if (selectedFolderId !== null) {
+      // A bookmark-only folder never matches emails; empty folders strictly yield 0
+      if (selectedFolderObj?.type === "bookmark") return false;
+      if (em.folderId !== selectedFolderId) return false;
     }
-    // 3. Category
     if (selectedCategory !== null && em.category !== selectedCategory) {
       return false;
     }
-    // 4. Tag
     if (selectedTag !== null && !em.tags.includes(selectedTag)) {
       return false;
     }
-    // 5. Smart Filters
     if (smartFilter === "favorites" && !em.favorite) {
       return false;
     }
@@ -213,12 +230,11 @@ function WorkspaceApp() {
       return false;
     }
     if (smartFilter === "broken") {
-      return false; // Emails don't have broken link checkers
+      return false;
     }
     return true;
   });
 
-  // Action Click Bindings
   const handleAddBookmarkClick = () => {
     setEditingBookmark(undefined);
     setBModalOpen(true);
@@ -282,10 +298,14 @@ function WorkspaceApp() {
     });
   };
 
-  const handleMoveToFolder = async (itemId: string, itemType: "bookmark" | "email", folderId: string | null) => {
+  const handleMoveToFolder = async (
+    itemId: string,
+    itemType: "bookmark" | "email",
+    folderId: string | null
+  ) => {
     try {
       if (itemType === "bookmark") {
-        const item = bookmarks.find(b => b.id === itemId);
+        const item = bookmarks.find((b) => b.id === itemId);
         if (item) {
           await saveBookmark({
             ...item,
@@ -293,7 +313,7 @@ function WorkspaceApp() {
           });
         }
       } else {
-        const item = emails.find(e => e.id === itemId);
+        const item = emails.find((e) => e.id === itemId);
         if (item) {
           await saveEmail({
             ...item,
@@ -312,9 +332,10 @@ function WorkspaceApp() {
     await saveFolder({
       name: newFolderName.trim(),
       parentId: null,
-      type: "all"
+      type: newFolderType
     });
     setNewFolderName("");
+    setNewFolderType("bookmark");
     setFModalOpen(false);
   };
 
@@ -329,7 +350,6 @@ function WorkspaceApp() {
     setTModalOpen(false);
   };
 
-  // Import-export proxy hooks synced to active workspace (LocalDB + Firestore when signed in)
   const invokeJsonImport = async (jsonText: string) => {
     try {
       const parsed = JSON.parse(jsonText);
@@ -338,12 +358,16 @@ function WorkspaceApp() {
 
       if (Array.isArray(parsed.folders)) {
         for (const f of parsed.folders) {
-          if (f && f.name) await saveFolder({ id: f.id, name: f.name, parentId: f.parentId ?? null, type: f.type || "all" });
+          if (f && f.name) {
+            await saveFolder({ id: f.id, name: f.name, parentId: f.parentId ?? null, type: f.type || "all" });
+          }
         }
       }
       if (Array.isArray(parsed.tags)) {
         for (const tg of parsed.tags) {
-          if (tg && tg.name) await saveTag({ id: tg.id, name: tg.name, color: tg.color || "#6366f1" });
+          if (tg && tg.name) {
+            await saveTag({ id: tg.id, name: tg.name, color: tg.color || "#6366f1" });
+          }
         }
       }
       for (const b of parsed.bookmarks) {
@@ -376,22 +400,40 @@ function WorkspaceApp() {
     setActiveSearchQuery(null);
   };
 
-  const handleSearchResults = useCallback((bIds: string[] | null, eIds: string[] | null, q: string) => {
-    setSearchedBookmarkIds((prev) => {
-      if (prev === bIds) return prev;
-      if (prev && bIds && prev.length === bIds.length && prev.every((v, i) => v === bIds[i])) return prev;
-      return bIds;
-    });
-    setSearchedEmailIds((prev) => {
-      if (prev === eIds) return prev;
-      if (prev && eIds && prev.length === eIds.length && prev.every((v, i) => v === eIds[i])) return prev;
-      return eIds;
-    });
-    setActiveSearchQuery((prev) => (prev === q ? prev : (q || null)));
-  }, []);
+  const handleSearchResults = useCallback(
+    (bIds: string[] | null, eIds: string[] | null, q: string) => {
+      setSearchedBookmarkIds((prev) => {
+        if (prev === bIds) return prev;
+        if (prev && bIds && prev.length === bIds.length && prev.every((v, i) => v === bIds[i])) return prev;
+        return bIds;
+      });
+      setSearchedEmailIds((prev) => {
+        if (prev === eIds) return prev;
+        if (prev && eIds && prev.length === eIds.length && prev.every((v, i) => v === eIds[i])) return prev;
+        return eIds;
+      });
+      setActiveSearchQuery((prev) => (prev === q ? prev : q || null));
+    },
+    []
+  );
 
-  const brokenLinksStats = bookmarks.filter(b => b.isBroken).length;
-  const disposableEmailStats = emails.filter(e => e.isDisposable).length;
+  const handleDeleteFolderAndClearFilter = async (folderId: string) => {
+    if (selectedFolderId === folderId) {
+      setSelectedFolderId(null);
+    }
+    await deleteFolder(folderId);
+  };
+
+  const handleDeleteTagAndClearFilter = async (tagId: string) => {
+    const target = tags.find((tg) => tg.id === tagId);
+    if (target && selectedTag === target.name) {
+      setSelectedTag(null);
+    }
+    await deleteTag(tagId);
+  };
+
+  const brokenLinksStats = bookmarks.filter((b) => b.isBroken).length;
+  const disposableEmailStats = emails.filter((e) => e.isDisposable).length;
 
   const handleBulkDeleteBrokenFromApp = async (permanent: boolean = false) => {
     setBulkDeletingBroken(true);
@@ -400,18 +442,20 @@ function WorkspaceApp() {
       setConfirmBulkDeleteBroken(false);
       setBookmarksStatusNotice(
         deletedCount > 0
-          ? (language === "ar"
-              ? `تم حذف ${deletedCount} روابط مكسورة بنجاح.`
-              : `Deleted ${deletedCount} broken links.`)
-          : (language === "ar"
-              ? "لا توجد روابط مكسورة لحذفها."
-              : "No broken links to delete.")
+          ? isAr
+            ? `تم حذف ${deletedCount} روابط مكسورة بنجاح.`
+            : `Deleted ${deletedCount} broken links.`
+          : isAr
+          ? "لا توجد روابط مكسورة لحذفها."
+          : "No broken links to delete."
       );
       if (smartFilter === "broken") {
         setSmartFilter(null);
       }
     } catch (err: any) {
-      setBookmarksStatusNotice(err?.message || (language === "ar" ? "فشل حذف الروابط المكسورة." : "Failed to delete broken links."));
+      setBookmarksStatusNotice(
+        err?.message || (isAr ? "فشل حذف الروابط المكسورة." : "Failed to delete broken links.")
+      );
     } finally {
       setBulkDeletingBroken(false);
     }
@@ -424,40 +468,51 @@ function WorkspaceApp() {
       const deadCount = await auditAllSavedWebsites();
       setBookmarksStatusNotice(
         deadCount > 0
-          ? (language === "ar"
-              ? `تم فحص الروابط: تم رصد ${deadCount} رابط مكسور. يمكنك حذفها الآن بضغطة زر.`
-              : `Audit complete: Found ${deadCount} broken links ready to delete.`)
-          : (language === "ar"
-              ? "تم فحص جميع الروابط: كل الروابط سليمة ولا توجد روابط مكسورة."
-              : "Audit complete: All bookmarks are reachable.")
+          ? isAr
+            ? `تم فحص الروابط: تم رصد ${deadCount} رابط مكسور. يمكنك حذفها الآن بضغطة زر.`
+            : `Audit complete: Found ${deadCount} broken links ready to delete.`
+          : isAr
+          ? "تم فحص جميع الروابط: كل الروابط سليمة ولا توجد روابط مكسورة."
+          : "Audit complete: All bookmarks are reachable."
       );
     } catch (err: any) {
-      setBookmarksStatusNotice(err?.message || (language === "ar" ? "تعذر إتمام فحص الروابط." : "Failed to audit URLs."));
+      setBookmarksStatusNotice(err?.message || (isAr ? "تعذر إتمام فحص الروابط." : "Failed to audit URLs."));
     } finally {
       setAuditingBookmarks(false);
     }
   };
 
   return (
-    <div dir={dir} className="min-h-screen bg-gray-50/50 dark:bg-gray-950 text-gray-800 dark:text-gray-100 flex flex-col" id="app_workspace_base">
-      
+    <div
+      dir={dir}
+      className="min-h-screen bg-gray-50/50 dark:bg-gray-950 text-gray-800 dark:text-gray-100 flex flex-col"
+      id="app_workspace_base"
+    >
       {/* Top World News & Eissa Aly Facebook Ticker */}
       <TopNewsTicker />
 
       {/* Navbar segment */}
-      <Navbar bookmarksCount={bookmarks.length} emailsCount={emails.length} />
+      <Navbar
+        bookmarksCount={bookmarks.length}
+        emailsCount={emails.length}
+        supabaseConnected={supabaseState.connected}
+        onOpenSupabaseExplorer={() => setActiveSection("supabase_explorer")}
+        onLockApp={onLockApp}
+      />
 
-      {/* Main horizontally aligned board */}
+      {/* Main horizontally aligned board (Original Sidebar + Main Interface Preserved) */}
       <div className="flex-1 flex overflow-hidden relative" id="app_main_flexbox">
-        
-        {/* Sidebar controller */}
         <Sidebar
           activeSection={activeSection}
           setActiveSection={setActiveSection}
           folders={folders}
           tags={tags}
+          bookmarks={bookmarks}
+          emails={emails}
           onAddFolder={() => setFModalOpen(true)}
+          onDeleteFolder={handleDeleteFolderAndClearFilter}
           onAddTag={() => setTModalOpen(true)}
+          onDeleteTag={handleDeleteTagAndClearFilter}
           selectedFolderId={selectedFolderId}
           setSelectedFolderId={setSelectedFolderId}
           selectedCategory={selectedCategory}
@@ -468,30 +523,68 @@ function WorkspaceApp() {
           setSmartFilter={setSmartFilter}
           brokenCount={brokenLinksStats}
           disposableCount={disposableEmailStats}
+          supabaseState={supabaseState}
           onMoveToFolder={handleMoveToFolder}
         />
 
         {/* Core Content board */}
         <main className="flex-1 overflow-y-auto px-6 py-6 space-y-6" id="app_content_scroller">
-          
           {/* Universal Search Bar */}
-          <SearchBar
-            bookmarks={bookmarks}
-            emails={emails}
-            onSearchResults={handleSearchResults}
-          />
+          <SearchBar bookmarks={bookmarks} emails={emails} onSearchResults={handleSearchResults} />
+
+          {/* Scoped Registrations & Links Tabs: Rendered ONLY inside website links & registration views */}
+          {REGISTRATION_SECTION_IDS.has(activeSection) && (
+            <RegistrationsTabs
+              activeSection={activeSection}
+              onSelectSection={(sec) => {
+                setActiveSection(sec);
+                setSelectedFolderId(null);
+              }}
+              bookmarksCount={bookmarks.length}
+              emailsCount={emails.length}
+              tokensCount={tokens.length}
+              promptsCount={prompts.length}
+            />
+          )}
 
           {/* Active filter / Search results alert indicator banner */}
           {(activeSearchQuery || selectedCategory || selectedTag || selectedFolderId || smartFilter) && (
-            <div className="bg-indigo-50/35 dark:bg-indigo-950/20 border border-indigo-100/50 dark:border-indigo-950/80 p-3.5 rounded-xl flex flex-wrap items-center justify-between gap-2.5" id="active_filters_banner">
-              <div className="flex items-center gap-2.5 text-xs text-indigo-800 dark:text-indigo-400 font-sans font-semibold">
+            <div
+              className="bg-indigo-50/60 dark:bg-indigo-950/25 border border-indigo-200/70 dark:border-indigo-900 p-3.5 rounded-xl flex flex-wrap items-center justify-between gap-2.5"
+              id="active_filters_banner"
+            >
+              <div className="flex items-center gap-2.5 text-xs text-indigo-800 dark:text-indigo-300 font-sans font-semibold">
                 <Filter className="h-4 w-4 text-indigo-500 shrink-0" />
                 <span>
                   {activeSearchQuery ? `${t("searchHelper")} "${activeSearchQuery}"` : ""}
-                  {!activeSearchQuery && selectedCategory ? `${t("category")}: ${t(`categories.${selectedCategory}`)}` : ""}
+                  {!activeSearchQuery && selectedCategory
+                    ? `${t("category")}: ${t(`categories.${selectedCategory}`)}`
+                    : ""}
                   {!activeSearchQuery && selectedTag ? `${t("tags")}: ${selectedTag}` : ""}
-                  {!activeSearchQuery && selectedFolderId ? `${t("folders")}: ${folders.find(x => x.id === selectedFolderId)?.name}` : ""}
-                  {!activeSearchQuery && smartFilter ? `${t("stats.recentActivity")}: ${t(smartFilter === "favorites" ? "favorites" : smartFilter === "broken" ? "brokenLinks" : "disposableEmails")}` : ""}
+                  {!activeSearchQuery && selectedFolderObj
+                    ? `${t("folders")}: ${selectedFolderObj.name} (${
+                        selectedFolderObj.type === "bookmark"
+                          ? isAr
+                            ? "مجلد مواقع"
+                            : "Websites"
+                          : selectedFolderObj.type === "email"
+                          ? isAr
+                            ? "مجلد إيميلات"
+                            : "Emails"
+                          : isAr
+                          ? "مشترك"
+                          : "All"
+                      })`
+                    : ""}
+                  {!activeSearchQuery && smartFilter
+                    ? `${t("stats.recentActivity")}: ${t(
+                        smartFilter === "favorites"
+                          ? "favorites"
+                          : smartFilter === "broken"
+                          ? "brokenLinks"
+                          : "disposableEmails"
+                      )}`
+                    : ""}
                 </span>
               </div>
               <div className="flex items-center gap-2 flex-wrap">
@@ -504,7 +597,9 @@ function WorkspaceApp() {
                   >
                     <Trash2 className="h-3.5 w-3.5" />
                     <span>
-                      {language === "ar" ? `حذف كل المكسورة (${brokenLinksStats})` : `Delete All Broken (${brokenLinksStats})`}
+                      {isAr
+                        ? `حذف كل المكسورة (${brokenLinksStats})`
+                        : `Delete All Broken (${brokenLinksStats})`}
                     </span>
                   </button>
                 )}
@@ -516,7 +611,7 @@ function WorkspaceApp() {
                       onClick={() => handleBulkDeleteBrokenFromApp(false)}
                       className="px-2.5 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-bold cursor-pointer"
                     >
-                      {language === "ar" ? "نقل للمهملات" : "Trash"}
+                      {isAr ? "نقل للمهملات" : "Trash"}
                     </button>
                     <button
                       type="button"
@@ -524,7 +619,7 @@ function WorkspaceApp() {
                       onClick={() => handleBulkDeleteBrokenFromApp(true)}
                       className="px-2.5 py-1 rounded-lg bg-rose-700 hover:bg-rose-800 text-white text-[11px] font-bold cursor-pointer"
                     >
-                      {language === "ar" ? "حذف نهائي" : "Permanent"}
+                      {isAr ? "حذف نهائي" : "Permanent"}
                     </button>
                     <button
                       type="button"
@@ -532,12 +627,13 @@ function WorkspaceApp() {
                       onClick={() => setConfirmBulkDeleteBroken(false)}
                       className="px-2 py-1 rounded-lg border border-gray-200 dark:border-gray-700 text-[11px] font-semibold cursor-pointer"
                     >
-                      {language === "ar" ? "إلغاء" : "Cancel"}
+                      {isAr ? "إلغاء" : "Cancel"}
                     </button>
                   </div>
                 )}
                 <button
                   id="btn_clear_active_search_filters"
+                  type="button"
                   onClick={() => {
                     handleClearSearchesToggle();
                     setSelectedFolderId(null);
@@ -549,7 +645,7 @@ function WorkspaceApp() {
                   className="text-xs text-rose-600 hover:text-rose-700 font-semibold flex items-center gap-1 cursor-pointer font-sans"
                 >
                   <X className="h-3.5 w-3.5" />
-                  <span>مسح الفلاتر</span>
+                  <span>{isAr ? "مسح الفلاتر" : "Clear Filters"}</span>
                 </button>
               </div>
             </div>
@@ -560,7 +656,9 @@ function WorkspaceApp() {
             {loading ? (
               <div className="flex flex-col items-center justify-center py-24 space-y-3" id="app_loader_view">
                 <div className="h-10 w-10 border-4 border-indigo-600 border-t-transparent rounded-full animate-spin" />
-                <p className="text-sm font-sans text-gray-500 dark:text-gray-400">Loading your secure workspace...</p>
+                <p className="text-sm font-sans text-gray-500 dark:text-gray-400">
+                  Loading your secure workspace...
+                </p>
               </div>
             ) : (
               <>
@@ -586,7 +684,9 @@ function WorkspaceApp() {
                     mergeDuplicates={mergeDuplicates}
                     onMoveToFolder={handleMoveToFolder}
                     onSmartFix={(b) => setFixingBookmark(b)}
-                    onAddPresetBookmark={async (b) => handleUserSaveBookmark({ ...b, userId: "default-user" })}
+                    onAddPresetBookmark={async (b) =>
+                      handleUserSaveBookmark({ ...b, userId: effectiveUserId })
+                    }
                     onDeleteBrokenBookmarks={deleteBrokenBookmarks}
                     onShowBrokenLinks={() => {
                       setSmartFilter("broken");
@@ -595,14 +695,19 @@ function WorkspaceApp() {
                   />
                 )}
 
-                {/* 2. Bookmarks listing */}
+                {/* 2. Bookmarks listing with category/status sub-tabs */}
                 {activeSection === "bookmarks" && (
                   <div className="space-y-4" id="view_bookmarks_page">
-                    <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-gray-100 dark:border-gray-800" id="bookmarks_page_header">
-                      <h2 className="font-sans font-bold text-lg text-gray-950 dark:text-white flex items-center gap-2">
-                        {t("bookmarks")}
+                    <div
+                      className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-gray-200 dark:border-gray-800"
+                      id="bookmarks_page_header"
+                    >
+                      <h2 className="font-sans font-bold text-lg text-gray-900 dark:text-white flex items-center gap-2">
+                        {selectedFolderObj
+                          ? `${t("bookmarks")} — ${selectedFolderObj.name}`
+                          : t("bookmarks")}
                         <span className="text-xs font-mono font-medium bg-indigo-50 dark:bg-indigo-950 px-2.5 py-0.5 rounded-full text-indigo-600">
-                          {filteredBookmarks.length}
+                          {tabFilteredBookmarks.length}
                         </span>
                       </h2>
                       <div className="flex items-center gap-2 flex-wrap">
@@ -614,7 +719,15 @@ function WorkspaceApp() {
                           className="px-3.5 py-2 border border-amber-200 dark:border-amber-800 bg-amber-50/70 dark:bg-amber-950/30 hover:bg-amber-100/70 text-amber-800 dark:text-amber-300 rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition"
                         >
                           <AlertTriangle className={`h-3.5 w-3.5 ${auditingBookmarks ? "animate-spin" : ""}`} />
-                          <span>{language === "ar" ? (auditingBookmarks ? "جاري الفحص..." : "فحص الروابط") : (auditingBookmarks ? "Scanning..." : "Scan Broken Links")}</span>
+                          <span>
+                            {isAr
+                              ? auditingBookmarks
+                                ? "جاري الفحص..."
+                                : "فحص الروابط"
+                              : auditingBookmarks
+                              ? "Scanning..."
+                              : "Scan Broken Links"}
+                          </span>
                         </button>
 
                         {brokenLinksStats > 0 && !confirmBulkDeleteBroken && (
@@ -625,7 +738,9 @@ function WorkspaceApp() {
                             className="px-3.5 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition shadow-sm"
                           >
                             <Trash2 className="h-3.5 w-3.5" />
-                            <span>{language === "ar" ? `حذف التالفة (${brokenLinksStats})` : `Delete Broken (${brokenLinksStats})`}</span>
+                            <span>
+                              {isAr ? `حذف التالفة (${brokenLinksStats})` : `Delete Broken (${brokenLinksStats})`}
+                            </span>
                           </button>
                         )}
 
@@ -637,7 +752,7 @@ function WorkspaceApp() {
                               onClick={() => handleBulkDeleteBrokenFromApp(false)}
                               className="px-3 py-1.5 bg-amber-600 hover:bg-amber-700 text-white rounded-lg text-xs font-bold cursor-pointer"
                             >
-                              {language === "ar" ? "نقل للمهملات" : "Move to Trash"}
+                              {isAr ? "نقل للمهملات" : "Move to Trash"}
                             </button>
                             <button
                               type="button"
@@ -645,7 +760,7 @@ function WorkspaceApp() {
                               onClick={() => handleBulkDeleteBrokenFromApp(true)}
                               className="px-3 py-1.5 bg-rose-700 hover:bg-rose-800 text-white rounded-lg text-xs font-bold cursor-pointer"
                             >
-                              {language === "ar" ? "حذف نهائي" : "Delete Forever"}
+                              {isAr ? "حذف نهائي" : "Delete Forever"}
                             </button>
                             <button
                               type="button"
@@ -653,13 +768,14 @@ function WorkspaceApp() {
                               onClick={() => setConfirmBulkDeleteBroken(false)}
                               className="px-2.5 py-1.5 border border-gray-200 dark:border-gray-700 rounded-lg text-xs font-semibold cursor-pointer"
                             >
-                              {language === "ar" ? "إلغاء" : "Cancel"}
+                              {isAr ? "إلغاء" : "Cancel"}
                             </button>
                           </div>
                         )}
 
                         <button
                           id="btn_add_bookmark_trigger"
+                          type="button"
                           onClick={handleAddBookmarkClick}
                           className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-semibold flex items-center gap-1.5 cursor-pointer shadow-md shadow-indigo-600/10 transition"
                         >
@@ -667,6 +783,36 @@ function WorkspaceApp() {
                           <span>{t("addBookmark")}</span>
                         </button>
                       </div>
+                    </div>
+
+                    {/* Scoped Category & Status Sub-Tabs for Bookmarks */}
+                    <div className="flex flex-wrap items-center gap-1.5" id="bookmarks_category_subtabs">
+                      {[
+                        { id: "all", label: isAr ? "الكل" : "All" },
+                        { id: "favorites", label: isAr ? "المفضلة ⭐" : "Favorites ⭐" },
+                        { id: CategoryType.WORK, label: t(`categories.${CategoryType.WORK}`) },
+                        { id: CategoryType.TECH, label: t(`categories.${CategoryType.TECH}`) },
+                        { id: CategoryType.STUDY, label: t(`categories.${CategoryType.STUDY}`) },
+                        { id: CategoryType.ENTERTAINMENT, label: t(`categories.${CategoryType.ENTERTAINMENT}`) },
+                        { id: CategoryType.OTHER, label: t(`categories.${CategoryType.OTHER}`) },
+                        { id: "broken", label: isAr ? `التالفة (${brokenLinksStats})` : `Broken (${brokenLinksStats})` }
+                      ].map((tab) => {
+                        const active = bookmarkSubTab === tab.id;
+                        return (
+                          <button
+                            key={tab.id}
+                            type="button"
+                            onClick={() => setBookmarkSubTab(tab.id as any)}
+                            className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                              active
+                                ? "bg-indigo-600 text-white border-indigo-600 shadow-sm"
+                                : "bg-white dark:bg-gray-900 text-gray-600 dark:text-gray-300 border-gray-200 dark:border-gray-800 hover:bg-gray-50 dark:hover:bg-gray-800"
+                            }`}
+                          >
+                            {tab.label}
+                          </button>
+                        );
+                      })}
                     </div>
 
                     {bookmarksStatusNotice && (
@@ -683,12 +829,32 @@ function WorkspaceApp() {
                     )}
 
                     <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5" id="bookmarks_cards_grid">
-                      {filteredBookmarks.length === 0 ? (
-                        <div className="col-span-full py-16 text-center bg-white dark:bg-gray-900 border border-gray-150/40 rounded-2xl" id="empty_list_bookmark">
-                          <p className="text-xs text-gray-400 italic">لا تتوفر روابط مطابقة للفلاتر النشطة</p>
+                      {tabFilteredBookmarks.length === 0 ? (
+                        <div
+                          className="col-span-full py-16 text-center bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 rounded-2xl space-y-2"
+                          id="empty_list_bookmark"
+                        >
+                          <FolderOpen className="h-8 w-8 text-gray-300 mx-auto" />
+                          <p className="text-sm font-bold text-gray-700 dark:text-gray-300">
+                            {selectedFolderObj
+                              ? isAr
+                                ? `المجلد «${selectedFolderObj.name}» فارغ حالياً (0 مواقع)`
+                                : `Folder "${selectedFolderObj.name}" is currently empty (0 websites)`
+                              : isAr
+                              ? "لا تتوفر روابط مطابقة في هذا التبويب حالياً"
+                              : "No websites match this tab or filter"}
+                          </p>
+                          <button
+                            type="button"
+                            onClick={handleAddBookmarkClick}
+                            className="px-4 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold cursor-pointer inline-flex items-center gap-1.5"
+                          >
+                            <Plus className="h-3.5 w-3.5" />
+                            <span>{isAr ? "تسجيل موقع جديد" : "Add Website"}</span>
+                          </button>
                         </div>
                       ) : (
-                        filteredBookmarks.map((book) => (
+                        tabFilteredBookmarks.map((book) => (
                           <BookmarkCard
                             key={book.id}
                             bookmark={book}
@@ -711,6 +877,7 @@ function WorkspaceApp() {
                   <EmailsManagerPage
                     emails={filteredEmails}
                     folders={folders}
+                    activeFolderName={selectedFolderObj?.name}
                     onAddEmail={handleAddEmailClick}
                     onEditEmail={handleEditEmailClick}
                     onDeleteEmail={deleteEmail}
@@ -731,15 +898,10 @@ function WorkspaceApp() {
                   />
                 )}
 
-                {/* 4. Analytics Board */}
-                {activeSection === "analytics" && (
-                  <Analytics
-                    bookmarks={bookmarks}
-                    emails={emails}
-                  />
-                )}
+                {/* 5. Analytics Board */}
+                {activeSection === "analytics" && <Analytics bookmarks={bookmarks} emails={emails} />}
 
-                {/* 5. Settings Board */}
+                {/* 6. Settings Board */}
                 {activeSection === "settings" && (
                   <Settings
                     bookmarks={bookmarks}
@@ -751,10 +913,11 @@ function WorkspaceApp() {
                     onImportBookmarksHTML={importBookmarksHTML}
                     onImportJSON={invokeJsonImport}
                     onRefresh={refreshAll}
+                    onLockApp={onLockApp}
                   />
                 )}
 
-                {/* 6. Recycle Trash bin */}
+                {/* 7. Recycle Trash bin */}
                 {activeSection === "trash" && (
                   <Trash
                     trashBookmarks={trashBookmarks}
@@ -767,12 +930,10 @@ function WorkspaceApp() {
                   />
                 )}
 
-                {/* 7. Network and Storage Telemetry */}
-                {activeSection === "network" && (
-                  <NetworkTelemetry />
-                )}
+                {/* 8. Network and Storage Telemetry */}
+                {activeSection === "network" && <NetworkTelemetry />}
 
-                {/* 8. Deployment Platforms Guides & Complete SaaS Product Landing */}
+                {/* 9. Deployment Platforms Guides */}
                 {activeSection === "deployment" && (
                   <DeploymentAndLanding
                     bookmarks={bookmarks}
@@ -782,7 +943,7 @@ function WorkspaceApp() {
                   />
                 )}
 
-                {/* 9. Dedicated Bookmarks Link Registration Page */}
+                {/* 10. Dedicated Bookmarks Link Registration Page (with internal tabs) */}
                 {activeSection === "register_bookmark" && (
                   <RegisterBookmarkPage
                     folders={folders}
@@ -791,7 +952,7 @@ function WorkspaceApp() {
                   />
                 )}
 
-                {/* 10. API Tokens & Keys Registry Vault */}
+                {/* 11. API Tokens & Keys Registry Vault */}
                 {activeSection === "tokens" && (
                   <TokensVaultPage
                     tokens={tokens}
@@ -800,7 +961,26 @@ function WorkspaceApp() {
                   />
                 )}
 
-                {/* 11. Database, Supabase Sync, Multi-Format Export & Google Drive Hub */}
+                {/* 12. Dedicated Live Supabase Explorer */}
+                {activeSection === "supabase_explorer" && (
+                  <SupabaseExplorerPage
+                    effectiveUserId={effectiveUserId}
+                    tokens={tokens}
+                    bookmarks={bookmarks}
+                    emails={emails}
+                    folders={folders}
+                    tags={tags}
+                    prompts={prompts}
+                    supabaseState={supabaseState}
+                    onRefreshStatus={refreshSupabaseStatus}
+                    onPushAll={pushAllToSupabase}
+                    onPullAll={pullAllFromSupabase}
+                    onSaveToken={saveToken}
+                    onNavigateToSection={setActiveSection}
+                  />
+                )}
+
+                {/* 13. Data Hub (Backup/Export/Google Drive/Sync) */}
                 {activeSection === "data_hub" && (
                   <DataHubPage
                     bookmarks={bookmarks}
@@ -824,7 +1004,16 @@ function WorkspaceApp() {
                     onRefresh={refreshAll}
                   />
                 )}
-                {/* 12. n8n Workflows Automation Hub */}
+
+                {/* 14. Program Source Code, Prompts Editor & ZIP Download Studio */}
+                {activeSection === "code_studio" && (
+                  <CodeAndPromptsStudioPage
+                    prompts={prompts}
+                    onNavigateToPromptsBank={() => setActiveSection("prompts")}
+                  />
+                )}
+
+                {/* 15. n8n Workflows Automation Hub */}
                 {activeSection === "n8n" && (
                   <N8nWorkflowsPage
                     bookmarks={bookmarks}
@@ -834,27 +1023,50 @@ function WorkspaceApp() {
                     onRefresh={refreshAll}
                   />
                 )}
-                {/* 13. Appearance & Eye-Comfort Color Studio */}
+
+                {/* 16. Appearance & Eye-Comfort Color Studio */}
                 {activeSection === "appearance" && <AppearanceStudioPage />}
               </>
             )}
           </section>
-
         </main>
       </div>
 
       {/* Non-blocking Eye-Comfort Warmth & Glare Overlay */}
       <div id="sm_eye_comfort_overlay" aria-hidden="true" />
 
-      {/* Floating conversational drawer launcher */}
+      {/* Full-Capability Floating AI Assistant */}
       <AIChatbot
         bookmarks={bookmarks}
         emails={emails}
+        folders={folders}
+        tags={tags}
+        prompts={prompts}
+        tokens={tokens}
         refreshAll={refreshAll}
         mergeDuplicates={mergeDuplicates}
         onSaveBookmark={handleUserSaveBookmark}
+        onDeleteBookmark={deleteBookmark}
         onSaveEmail={handleUserSaveEmail}
+        onDeleteEmail={deleteEmail}
+        onSaveFolder={saveFolder}
+        onSaveTag={saveTag}
+        onSavePrompt={savePrompt}
         onSaveToken={saveToken}
+        onMoveToFolder={handleMoveToFolder}
+        onSearchApply={(bIds, eIds, query, navigateTo) => {
+          setSearchedBookmarkIds(bIds);
+          setSearchedEmailIds(eIds);
+          setActiveSearchQuery(query || null);
+          if (navigateTo) {
+            setActiveSection(navigateTo);
+          } else if (bIds && bIds.length > 0 && (!eIds || eIds.length === 0)) {
+            setActiveSection("bookmarks");
+          } else if (eIds && eIds.length > 0 && (!bIds || bIds.length === 0)) {
+            setActiveSection("emails");
+          }
+        }}
+        onNavigate={(sec) => setActiveSection(sec)}
         onScanAndDeleteBroken={scanAndDeleteBrokenBookmarks}
         auditAllSavedWebsites={auditAllSavedWebsites}
       />
@@ -889,46 +1101,85 @@ function WorkspaceApp() {
         folders={folders}
       />
 
-      {/* INLINE POPUP MODAL 3: New Folder creation */}
+      {/* INLINE POPUP MODAL 3: New Folder creation with explicit classification type */}
       {fModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 animate-fade-in" id="add_folder_popup_backdrop">
-          <div className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 w-full max-w-sm rounded-2xl shadow-3xl p-6" id="add_folder_popup">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4"
+          id="add_folder_popup_backdrop"
+        >
+          <div
+            className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 w-full max-w-sm rounded-2xl shadow-2xl p-6"
+            id="add_folder_popup"
+          >
             <div className="flex items-center justify-between mb-4">
-              <h3 className="font-sans font-bold text-gray-905 dark:text-white text-sm flex items-center gap-1.5 text-gray-950">
-                <FolderPlus className="h-4.5 w-4.5 text-indigo-500" />
+              <h3 className="font-sans font-bold text-gray-900 dark:text-white text-sm flex items-center gap-1.5">
+                <FolderPlus className="h-4 w-4 text-indigo-500" />
                 {t("addFolder")}
               </h3>
               <button
                 id="btn_folder_popup_close"
+                type="button"
                 onClick={() => setFModalOpen(false)}
-                className="text-gray-400 hover:text-gray-650"
+                className="text-gray-400 hover:text-gray-600 cursor-pointer"
               >
                 ✕
               </button>
             </div>
             <form onSubmit={handleCreateFolderSubmit} className="space-y-4" id="folder_popup_form">
-              <input
-                id="input_folder_popup_name"
-                type="text"
-                value={newFolderName}
-                onChange={(e) => setNewFolderName(e.target.value)}
-                placeholder="اسم المجلد الجديد دقيق"
-                className="w-full px-4 py-2.5 rounded-xl border border-gray-200 dark:border-gray-800 bg-gray-50 dark:bg-gray-850/30 text-sm text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500/30 text-right"
-                autoFocus
-              />
+              <div className="space-y-1.5">
+                <label className="text-[11px] font-bold text-gray-500 dark:text-gray-400 block">
+                  {isAr ? "اسم المجلد" : "Folder Name"}
+                </label>
+                <input
+                  id="input_folder_popup_name"
+                  type="text"
+                  value={newFolderName}
+                  onChange={(e) => setNewFolderName(e.target.value)}
+                  placeholder={isAr ? "اسم المجلد الجديد" : "New folder name"}
+                  className="w-full px-4 py-2.5 rounded-xl border border-gray-200 dark:border-gray-800 bg-gray-50 dark:bg-gray-950 text-sm text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500/30 text-right"
+                  autoFocus
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="text-[11px] font-bold text-gray-500 dark:text-gray-400 block">
+                  {isAr ? "تصنيف المجلد" : "Folder Type"}
+                </label>
+                <div className="grid grid-cols-3 gap-2">
+                  {[
+                    { id: "bookmark", label: isAr ? "مجلد مواقع" : "Websites" },
+                    { id: "email", label: isAr ? "مجلد إيميلات" : "Emails" },
+                    { id: "all", label: isAr ? "مشترك" : "Shared" }
+                  ].map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setNewFolderType(opt.id as any)}
+                      className={`py-2 px-2 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                        newFolderType === opt.id
+                          ? "bg-indigo-600 text-white border-indigo-600"
+                          : "bg-gray-50 dark:bg-gray-950 text-gray-600 dark:text-gray-300 border-gray-200 dark:border-gray-800"
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
               <div className="flex justify-end gap-2.5 pt-1" id="folder_popup_actions">
                 <button
                   id="btn_folder_popup_cancel"
                   type="button"
                   onClick={() => setFModalOpen(false)}
-                  className="px-3.5 py-1.5 border border-gray-200 dark:border-gray-800 text-gray-700 dark:text-gray-300 text-xs font-semibold rounded-lg hover:bg-gray-50"
+                  className="px-3.5 py-1.5 border border-gray-200 dark:border-gray-800 text-gray-700 dark:text-gray-300 text-xs font-semibold rounded-lg hover:bg-gray-50 cursor-pointer"
                 >
                   {t("cancel")}
                 </button>
                 <button
                   id="btn_folder_popup_submit"
                   type="submit"
-                  className="px-4 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold rounded-lg shadow-sm"
+                  className="px-4 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold rounded-lg shadow-sm cursor-pointer"
                 >
                   {t("save")}
                 </button>
@@ -940,17 +1191,24 @@ function WorkspaceApp() {
 
       {/* INLINE POPUP MODAL 4: New Tag creation */}
       {tModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 animate-fade-in" id="add_tag_popup_backdrop">
-          <div className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 w-full max-w-sm rounded-2xl shadow-3xl p-6" id="add_tag_popup">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4"
+          id="add_tag_popup_backdrop"
+        >
+          <div
+            className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 w-full max-w-sm rounded-2xl shadow-2xl p-6"
+            id="add_tag_popup"
+          >
             <div className="flex items-center justify-between mb-4">
-              <h3 className="font-sans font-bold text-gray-905 dark:text-white text-sm flex items-center gap-1.5 text-gray-950">
-                <TagIcon className="h-4.5 w-4.5 text-indigo-550" />
+              <h3 className="font-sans font-bold text-gray-900 dark:text-white text-sm flex items-center gap-1.5">
+                <TagIcon className="h-4 w-4 text-indigo-500" />
                 {t("addTag")}
               </h3>
               <button
                 id="btn_tag_popup_close"
+                type="button"
                 onClick={() => setTModalOpen(false)}
-                className="text-gray-400 hover:text-gray-650"
+                className="text-gray-400 hover:text-gray-600 cursor-pointer"
               >
                 ✕
               </button>
@@ -961,12 +1219,14 @@ function WorkspaceApp() {
                 type="text"
                 value={newTagName}
                 onChange={(e) => setNewTagName(e.target.value)}
-                placeholder="اسم الوسم"
-                className="w-full px-4 py-2.5 rounded-xl border border-gray-200 dark:border-gray-800 bg-gray-50 dark:bg-gray-850/30 text-sm text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500/30 text-right"
+                placeholder={isAr ? "اسم الوسم" : "Tag name"}
+                className="w-full px-4 py-2.5 rounded-xl border border-gray-200 dark:border-gray-800 bg-gray-50 dark:bg-gray-950 text-sm text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500/30 text-right"
                 autoFocus
               />
               <div className="space-y-1.5" id="tag_color_picker_grid">
-                <label className="text-[10px] uppercase font-bold text-gray-400 block tracking-widest">تحديد اللون</label>
+                <label className="text-[10px] uppercase font-bold text-gray-400 block tracking-widest">
+                  {isAr ? "تحديد اللون" : "Select Color"}
+                </label>
                 <div className="flex gap-2.5 justify-center">
                   {[
                     { hex: "#6366f1", name: "indigo" },
@@ -981,7 +1241,9 @@ function WorkspaceApp() {
                       type="button"
                       onClick={() => setNewTagColor(col.hex)}
                       style={{ backgroundColor: col.hex }}
-                      className={`h-6.5 w-6.5 rounded-full border-2 transition cursor-pointer ${newTagColor === col.hex ? "border-gray-900 dark:border-white scale-110" : "border-transparent"}`}
+                      className={`h-6 w-6 rounded-full border-2 transition cursor-pointer ${
+                        newTagColor === col.hex ? "border-gray-900 dark:border-white scale-110" : "border-transparent"
+                      }`}
                     />
                   ))}
                 </div>
@@ -992,14 +1254,14 @@ function WorkspaceApp() {
                   id="btn_tag_popup_cancel"
                   type="button"
                   onClick={() => setTModalOpen(false)}
-                  className="px-3.5 py-1.5 border border-gray-200 dark:border-gray-800 text-gray-700 dark:text-gray-300 text-xs font-semibold rounded-lg hover:bg-gray-50"
+                  className="px-3.5 py-1.5 border border-gray-200 dark:border-gray-800 text-gray-700 dark:text-gray-300 text-xs font-semibold rounded-lg hover:bg-gray-50 cursor-pointer"
                 >
                   {t("cancel")}
                 </button>
                 <button
                   id="btn_tag_popup_submit"
                   type="submit"
-                  className="px-4 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold rounded-lg shadow-sm"
+                  className="px-4 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold rounded-lg shadow-sm cursor-pointer"
                 >
                   {t("save")}
                 </button>
@@ -1020,18 +1282,21 @@ function WorkspaceApp() {
           setFixingBookmark(null);
         }}
       />
-
     </div>
   );
 }
 
 export default function App() {
+  const [lockTick, setLockTick] = useState(0);
+
   return (
     <AppErrorBoundary>
       <FirebaseProvider>
         <ThemeProvider>
           <LanguageProvider>
-            <WorkspaceApp />
+            <PasswordGate lockSignal={lockTick}>
+              <WorkspaceApp onLockApp={() => setLockTick((n) => n + 1)} />
+            </PasswordGate>
           </LanguageProvider>
         </ThemeProvider>
       </FirebaseProvider>

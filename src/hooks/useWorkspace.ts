@@ -5,7 +5,14 @@
 
 import { useState, useEffect, useCallback, useRef } from "react";
 import { Bookmark, EmailContact, Folder, Tag, CategoryType, PriorityType, AIPrompt, ApiToken } from "../types";
-import { LocalDB, syncActiveGroqTokenCache } from "../services/db";
+import {
+  LocalDB,
+  DEFAULT_SUPABASE_USER_ID,
+  normalizeHttpUrl,
+  buildFaviconForUrl,
+  deriveReadableTitleFromUrl,
+  syncActiveGroqTokenCache
+} from "../services/db";
 import { useFirebase } from "../contexts/FirebaseContext";
 import {
   collection,
@@ -16,6 +23,18 @@ import {
 } from "firebase/firestore";
 import { db, handleFirestoreError, OperationType } from "../services/firebase";
 import { trackedFetch } from "../services/telemetry";
+
+export interface SupabaseWorkspaceState {
+  checked: boolean;
+  configured: boolean;
+  connected: boolean;
+  configuredFrom?: string;
+  missingTables: string[];
+  tableCounts: Record<string, number>;
+  syncing: boolean;
+  lastSyncAt: string | null;
+  error?: string;
+}
 
 function stripUndefined<T extends Record<string, any>>(obj: T): T {
   const cleaned: Record<string, any> = {};
@@ -39,6 +58,162 @@ export function useWorkspace() {
   const [trashEmails, setTrashEmails] = useState<EmailContact[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const scrubbedLegacyIdsRef = useRef<Set<string>>(new Set());
+
+  const [supabaseState, setSupabaseState] = useState<SupabaseWorkspaceState>({
+    checked: false,
+    configured: false,
+    connected: false,
+    missingTables: [],
+    tableCounts: {},
+    syncing: false,
+    lastSyncAt: null
+  });
+
+  const effectiveUserId = user?.uid || DEFAULT_SUPABASE_USER_ID;
+
+  const getSupabaseCreds = useCallback(
+    (overrideTokens?: ApiToken[]) => {
+      const list = overrideTokens || tokens;
+      const activeSb =
+        list.find((t) => t.provider === "supabase" && t.isActive && t.baseUrl && t.tokenValue) ||
+        list.find((t) => t.provider === "supabase" && t.baseUrl && t.tokenValue);
+      return {
+        supabaseUrl: activeSb?.baseUrl?.trim() || "",
+        supabaseKey: activeSb?.tokenValue?.trim() || ""
+      };
+    },
+    [tokens]
+  );
+
+  const buildSupabaseHeaders = useCallback(
+    (overrideTokens?: ApiToken[]): Record<string, string> => {
+      const headers: Record<string, string> = { "Content-Type": "application/json" };
+      const { supabaseUrl, supabaseKey } = getSupabaseCreds(overrideTokens);
+      if (supabaseUrl) headers["x-supabase-url"] = supabaseUrl;
+      if (supabaseKey) headers["x-supabase-key"] = supabaseKey;
+      return headers;
+    },
+    [getSupabaseCreds]
+  );
+
+  const refreshSupabaseStatus = useCallback(
+    async (overrideTokens?: ApiToken[]): Promise<SupabaseWorkspaceState | null> => {
+      try {
+        const { supabaseUrl, supabaseKey } = getSupabaseCreds(overrideTokens);
+        const resp = await trackedFetch(
+          "/api/supabase/status",
+          {
+            method: "POST",
+            headers: buildSupabaseHeaders(overrideTokens),
+            body: JSON.stringify({
+              userId: effectiveUserId,
+              supabaseUrl: supabaseUrl || undefined,
+              supabaseKey: supabaseKey || undefined
+            })
+          },
+          "storage"
+        );
+        const ct = resp.headers.get("content-type") || "";
+        if (!ct.includes("application/json")) return null;
+        const data = await resp.json().catch(() => null);
+        if (!data) return null;
+
+        const counts: Record<string, number> = {};
+        for (const [k, v] of Object.entries<any>(data.tables || {})) {
+          counts[k] = Number(v?.count || 0);
+        }
+
+        const nextState: SupabaseWorkspaceState = {
+          checked: true,
+          configured: Boolean(
+            data.connected ||
+              (data.configuredFrom && data.configuredFrom !== "none" && data.configuredFrom !== "error")
+          ),
+          connected: Boolean(data.connected),
+          configuredFrom: data.configuredFrom,
+          missingTables: Array.isArray(data.missingTables) ? data.missingTables : [],
+          tableCounts: counts,
+          syncing: false,
+          lastSyncAt: data.connected ? new Date().toISOString() : null,
+          error: data.error
+        };
+        setSupabaseState(nextState);
+        return nextState;
+      } catch {
+        return null;
+      }
+    },
+    [effectiveUserId, getSupabaseCreds, buildSupabaseHeaders]
+  );
+
+  const mirrorRowToSupabase = useCallback(
+    async (
+      table: "bookmarks" | "emails" | "folders" | "tags" | "prompts" | "tokens",
+      row: Record<string, any>
+    ) => {
+      try {
+        const { supabaseUrl, supabaseKey } = getSupabaseCreds();
+        if (!supabaseUrl && !supabaseState.connected && !supabaseState.configured) {
+          return;
+        }
+        await trackedFetch(
+          "/api/supabase/save-row",
+          {
+            method: "POST",
+            headers: buildSupabaseHeaders(),
+            body: JSON.stringify({
+              table,
+              userId: effectiveUserId,
+              row,
+              supabaseUrl: supabaseUrl || undefined,
+              supabaseKey: supabaseKey || undefined
+            })
+          },
+          "storage"
+        );
+        setSupabaseState((prev) => ({
+          ...prev,
+          lastSyncAt: new Date().toISOString()
+        }));
+      } catch {
+        // Non-blocking background sync
+      }
+    },
+    [effectiveUserId, getSupabaseCreds, buildSupabaseHeaders, supabaseState.connected, supabaseState.configured]
+  );
+
+  const deleteRowFromSupabase = useCallback(
+    async (table: "bookmarks" | "emails" | "folders" | "tags" | "prompts" | "tokens", id: string) => {
+      try {
+        const { supabaseUrl, supabaseKey } = getSupabaseCreds();
+        if (!supabaseUrl && !supabaseState.connected && !supabaseState.configured) {
+          return;
+        }
+        await trackedFetch(
+          "/api/supabase/delete-row",
+          {
+            method: "POST",
+            headers: buildSupabaseHeaders(),
+            body: JSON.stringify({
+              table,
+              id,
+              userId: effectiveUserId,
+              supabaseUrl: supabaseUrl || undefined,
+              supabaseKey: supabaseKey || undefined
+            })
+          },
+          "storage"
+        );
+        setSupabaseState((prev) => ({
+          ...prev,
+          lastSyncAt: new Date().toISOString()
+        }));
+      } catch {
+        // Non-blocking background sync
+      }
+    },
+    [effectiveUserId, getSupabaseCreds, buildSupabaseHeaders, supabaseState.connected, supabaseState.configured]
+  );
 
   const refreshTrashOnly = useCallback(async () => {
     const trash = await LocalDB.getTrash();
@@ -67,17 +242,21 @@ export function useWorkspace() {
       syncActiveGroqTokenCache(allTok);
       setTrashBookmarks(trash.bookmarks);
       setTrashEmails(trash.emails);
+      return allTok;
     } catch (err) {
       console.error("Failed to re-index storage layer:", err);
+      return [];
     } finally {
       setLoading(false);
     }
   }, []);
 
-  // Firestore listeners unified strictly on user.uid
+  // Firestore / Local Listeners
   useEffect(() => {
     if (!user) {
-      refreshLocalOnly();
+      refreshLocalOnly().then((loadedTokens) => {
+        refreshSupabaseStatus(loadedTokens).catch(() => {});
+      });
       return;
     }
 
@@ -94,9 +273,7 @@ export function useWorkspace() {
           if (item?.id === "seed-b-3" || item?.url === "https://broken-link-example-dead.local") {
             if (!scrubbedLegacyIdsRef.current.has(docId)) {
               scrubbedLegacyIdsRef.current.add(docId);
-              deleteDoc(doc(db, "users", uid, "bookmarks", docId)).catch((err) =>
-                console.warn("Legacy demo broken link cleanup skipped:", err)
-              );
+              deleteDoc(doc(db, "users", uid, "bookmarks", docId)).catch(() => {});
             }
             return;
           }
@@ -159,7 +336,10 @@ export function useWorkspace() {
       (error) => console.warn(`Firestore listener (users/${uid}/tokens) error:`, error)
     );
 
-    refreshTrashOnly().finally(() => setLoading(false));
+    refreshTrashOnly().finally(() => {
+      setLoading(false);
+      refreshSupabaseStatus().catch(() => {});
+    });
 
     return () => {
       unsubBookmarks();
@@ -169,7 +349,7 @@ export function useWorkspace() {
       unsubPrompts();
       unsubTokens();
     };
-  }, [user, refreshLocalOnly, refreshTrashOnly]);
+  }, [user, refreshLocalOnly, refreshTrashOnly, refreshSupabaseStatus]);
 
   // First-login migration to users/{uid}
   useEffect(() => {
@@ -240,9 +420,22 @@ export function useWorkspace() {
 
   const saveBookmark = useCallback(
     async (b: Omit<Bookmark, "id" | "createdAt" | "updatedAt"> & { id?: string }) => {
+      const normalizedUrl = normalizeHttpUrl(b.url);
+      if (!normalizedUrl) {
+        throw new Error("رابط الموقع مطلوب");
+      }
+      const cleanTitle = (b.title || "").trim() || deriveReadableTitleFromUrl(normalizedUrl) || normalizedUrl;
+      const favicon = b.faviconUrl || buildFaviconForUrl(normalizedUrl);
+
       if (!user) {
-        const saved = await LocalDB.saveBookmark(b);
+        const saved = await LocalDB.saveBookmark({
+          ...b,
+          url: normalizedUrl,
+          title: cleanTitle,
+          faviconUrl: favicon
+        });
         await refreshLocalOnly();
+        mirrorRowToSupabase("bookmarks", saved);
         return saved;
       }
 
@@ -252,15 +445,15 @@ export function useWorkspace() {
       const rawPayload: Bookmark = {
         id,
         userId: uid,
-        url: b.url,
-        title: b.title,
+        url: normalizedUrl,
+        title: cleanTitle,
         description: b.description || "",
-        category: b.category,
+        category: b.category || CategoryType.OTHER,
         tags: b.tags || [],
         favorite: Boolean(b.favorite),
         folderId: b.folderId || undefined,
         isBroken: Boolean(b.isBroken),
-        faviconUrl: b.faviconUrl || undefined,
+        faviconUrl: favicon || undefined,
         visitCount: typeof b.visitCount === "number" ? b.visitCount : 0,
         createdAt: (b as any).createdAt || new Date().toISOString(),
         updatedAt: new Date().toISOString()
@@ -269,12 +462,13 @@ export function useWorkspace() {
 
       try {
         await setDoc(doc(db, "users", uid, "bookmarks", id), payload);
+        mirrorRowToSupabase("bookmarks", payload);
         return payload;
       } catch (error) {
         handleFirestoreError(error, OperationType.WRITE, path);
       }
     },
-    [user, refreshLocalOnly]
+    [user, refreshLocalOnly, mirrorRowToSupabase]
   );
 
   const deleteBookmark = useCallback(
@@ -282,6 +476,7 @@ export function useWorkspace() {
       if (!user) {
         await LocalDB.deleteBookmark(id, permanent);
         await refreshLocalOnly();
+        deleteRowFromSupabase("bookmarks", id);
         return;
       }
 
@@ -298,12 +493,13 @@ export function useWorkspace() {
       const path = `users/${uid}/bookmarks/${id}`;
       try {
         await deleteDoc(doc(db, "users", uid, "bookmarks", id));
+        deleteRowFromSupabase("bookmarks", id);
         await refreshTrashOnly();
       } catch (error) {
         handleFirestoreError(error, OperationType.DELETE, path);
       }
     },
-    [user, bookmarks, refreshLocalOnly, refreshTrashOnly]
+    [user, bookmarks, refreshLocalOnly, refreshTrashOnly, deleteRowFromSupabase]
   );
 
   const deleteBrokenBookmarks = useCallback(
@@ -314,12 +510,14 @@ export function useWorkspace() {
           : bookmarks.filter((b) => Boolean(b.isBroken));
 
       if (targetList.length === 0) return 0;
-
       const targetIds = targetList.map((b) => b.id);
 
       if (!user) {
         const removedCount = await LocalDB.deleteBookmarksBatch(targetIds, permanent);
         await refreshLocalOnly();
+        for (const tid of targetIds) {
+          deleteRowFromSupabase("bookmarks", tid);
+        }
         return removedCount;
       }
 
@@ -341,6 +539,7 @@ export function useWorkspace() {
         const path = `users/${uid}/bookmarks/${bm.id}`;
         try {
           await deleteDoc(doc(db, "users", uid, "bookmarks", bm.id));
+          deleteRowFromSupabase("bookmarks", bm.id);
           deletedCount++;
         } catch (error) {
           handleFirestoreError(error, OperationType.DELETE, path);
@@ -349,7 +548,7 @@ export function useWorkspace() {
       await refreshTrashOnly();
       return deletedCount;
     },
-    [user, bookmarks, refreshLocalOnly, refreshTrashOnly]
+    [user, bookmarks, refreshLocalOnly, refreshTrashOnly, deleteRowFromSupabase]
   );
 
   const saveEmail = useCallback(
@@ -357,6 +556,7 @@ export function useWorkspace() {
       if (!user) {
         const saved = await LocalDB.saveEmail(e);
         await refreshLocalOnly();
+        mirrorRowToSupabase("emails", saved);
         return saved;
       }
 
@@ -370,7 +570,7 @@ export function useWorkspace() {
         name: e.name || undefined,
         domain: e.domain || e.email.split("@")[1]?.toLowerCase() || "example.com",
         company: e.company || undefined,
-        category: e.category,
+        category: e.category || CategoryType.OTHER,
         tags: e.tags || [],
         favorite: Boolean(e.favorite),
         priority: e.priority || PriorityType.MEDIUM,
@@ -387,18 +587,19 @@ export function useWorkspace() {
 
       try {
         await setDoc(doc(db, "users", uid, "emails", id), payload);
+        mirrorRowToSupabase("emails", payload);
         return payload;
       } catch (error) {
         handleFirestoreError(error, OperationType.WRITE, path);
       }
     },
-    [user, refreshLocalOnly]
+    [user, refreshLocalOnly, mirrorRowToSupabase]
   );
 
   const deleteEmail = useCallback(
     async (id: string) => {
       const target = emails.find((x) => x.id === id);
-      if (target) {
+      if (target && user) {
         const trash = JSON.parse(localStorage.getItem("sm_trash_emails") || "[]");
         trash.push(target);
         localStorage.setItem("sm_trash_emails", JSON.stringify(trash));
@@ -407,6 +608,7 @@ export function useWorkspace() {
       if (!user) {
         await LocalDB.deleteEmail(id);
         await refreshLocalOnly();
+        deleteRowFromSupabase("emails", id);
         return;
       }
 
@@ -414,19 +616,21 @@ export function useWorkspace() {
       const path = `users/${uid}/emails/${id}`;
       try {
         await deleteDoc(doc(db, "users", uid, "emails", id));
+        deleteRowFromSupabase("emails", id);
         await refreshTrashOnly();
       } catch (error) {
         handleFirestoreError(error, OperationType.DELETE, path);
       }
     },
-    [user, emails, refreshLocalOnly, refreshTrashOnly]
+    [user, emails, refreshLocalOnly, refreshTrashOnly, deleteRowFromSupabase]
   );
 
   const saveFolder = useCallback(
-    async (f: Omit<Folder, "id" | "createdAt" | "userId"> & { id?: string; userId?: string }) => {
+    async (f: Omit<Folder, "id" | "createdAt" | "userId"> & { id?: string; userId?: string; createdAt?: string }) => {
       if (!user) {
-        const saved = await LocalDB.saveFolder({ userId: "default-user", ...f } as any);
+        const saved = await LocalDB.saveFolder({ userId: DEFAULT_SUPABASE_USER_ID, ...f } as any);
         await refreshLocalOnly();
+        mirrorRowToSupabase("folders", saved);
         return saved;
       }
 
@@ -439,24 +643,26 @@ export function useWorkspace() {
         name: f.name,
         parentId: f.parentId || null,
         type: f.type || "all",
-        createdAt: (f as any).createdAt || new Date().toISOString()
+        createdAt: f.createdAt || new Date().toISOString()
       };
 
       try {
         await setDoc(doc(db, "users", uid, "folders", id), payload);
+        mirrorRowToSupabase("folders", payload);
         return payload;
       } catch (error) {
         handleFirestoreError(error, OperationType.WRITE, path);
       }
     },
-    [user, refreshLocalOnly]
+    [user, refreshLocalOnly, mirrorRowToSupabase]
   );
 
   const saveTag = useCallback(
     async (t: Omit<Tag, "id" | "userId"> & { id?: string; userId?: string }) => {
       if (!user) {
-        const saved = await LocalDB.saveTag({ userId: "default-user", ...t } as any);
+        const saved = await LocalDB.saveTag({ userId: DEFAULT_SUPABASE_USER_ID, ...t } as any);
         await refreshLocalOnly();
+        mirrorRowToSupabase("tags", saved);
         return saved;
       }
 
@@ -472,12 +678,13 @@ export function useWorkspace() {
 
       try {
         await setDoc(doc(db, "users", uid, "tags", id), payload);
+        mirrorRowToSupabase("tags", payload);
         return payload;
       } catch (error) {
         handleFirestoreError(error, OperationType.WRITE, path);
       }
     },
-    [user, refreshLocalOnly]
+    [user, refreshLocalOnly, mirrorRowToSupabase]
   );
 
   const deleteFolder = useCallback(
@@ -485,17 +692,19 @@ export function useWorkspace() {
       if (!user) {
         await LocalDB.deleteFolder(id);
         await refreshLocalOnly();
+        deleteRowFromSupabase("folders", id);
         return;
       }
       const uid = user.uid;
       const path = `users/${uid}/folders/${id}`;
       try {
         await deleteDoc(doc(db, "users", uid, "folders", id));
+        deleteRowFromSupabase("folders", id);
       } catch (error) {
         handleFirestoreError(error, OperationType.DELETE, path);
       }
     },
-    [user, refreshLocalOnly]
+    [user, refreshLocalOnly, deleteRowFromSupabase]
   );
 
   const deleteTag = useCallback(
@@ -503,17 +712,19 @@ export function useWorkspace() {
       if (!user) {
         await LocalDB.deleteTag(id);
         await refreshLocalOnly();
+        deleteRowFromSupabase("tags", id);
         return;
       }
       const uid = user.uid;
       const path = `users/${uid}/tags/${id}`;
       try {
         await deleteDoc(doc(db, "users", uid, "tags", id));
+        deleteRowFromSupabase("tags", id);
       } catch (error) {
         handleFirestoreError(error, OperationType.DELETE, path);
       }
     },
-    [user, refreshLocalOnly]
+    [user, refreshLocalOnly, deleteRowFromSupabase]
   );
 
   const restoreBookmark = useCallback(
@@ -601,7 +812,6 @@ export function useWorkspace() {
     [bookmarks, saveBookmark]
   );
 
-  // Real HTTP reachability audit via /api/check-urls (zero Math.random)
   const probeBookmarksReachability = useCallback(async () => {
     const allResults: Record<string, { reachable: boolean; status: number | null; error?: string }> = {};
     if (bookmarks.length === 0) return allResults;
@@ -630,7 +840,6 @@ export function useWorkspace() {
 
   const auditAllSavedWebsites = useCallback(async (): Promise<number> => {
     if (bookmarks.length === 0) return 0;
-
     const results = await probeBookmarksReachability();
 
     let brokenDiscovered = 0;
@@ -638,14 +847,11 @@ export function useWorkspace() {
       const check = results[bm.url];
       if (!check) continue;
       const isBroken = !check.reachable;
-      if (isBroken) {
-        brokenDiscovered++;
-      }
+      if (isBroken) brokenDiscovered++;
       if (Boolean(bm.isBroken) !== isBroken) {
         await saveBookmark({ ...bm, isBroken });
       }
     }
-
     return brokenDiscovered;
   }, [bookmarks, probeBookmarksReachability, saveBookmark]);
 
@@ -702,8 +908,8 @@ export function useWorkspace() {
             favorite: false,
             tags: ["imported", "browser-bookmark"],
             isBroken: false,
-            faviconUrl: `https://www.google.com/s2/favicons?domain=${new URL(item.url).hostname}&sz=64`,
-            userId: user?.uid || "default-user"
+            faviconUrl: buildFaviconForUrl(item.url),
+            userId: user?.uid || DEFAULT_SUPABASE_USER_ID
           });
           importedItemsCount++;
         }
@@ -770,6 +976,7 @@ export function useWorkspace() {
       if (!user) {
         const saved = await LocalDB.savePrompt(p);
         await refreshLocalOnly();
+        mirrorRowToSupabase("prompts", saved);
         return saved;
       }
 
@@ -789,12 +996,13 @@ export function useWorkspace() {
 
       try {
         await setDoc(doc(db, "users", uid, "prompts", id), payload);
+        mirrorRowToSupabase("prompts", payload);
         return payload;
       } catch (error) {
         handleFirestoreError(error, OperationType.WRITE, path);
       }
     },
-    [user, refreshLocalOnly]
+    [user, refreshLocalOnly, mirrorRowToSupabase]
   );
 
   const deletePrompt = useCallback(
@@ -802,6 +1010,7 @@ export function useWorkspace() {
       if (!user) {
         await LocalDB.deletePrompt(id);
         await refreshLocalOnly();
+        deleteRowFromSupabase("prompts", id);
         return;
       }
 
@@ -809,18 +1018,23 @@ export function useWorkspace() {
       const path = `users/${uid}/prompts/${id}`;
       try {
         await deleteDoc(doc(db, "users", uid, "prompts", id));
+        deleteRowFromSupabase("prompts", id);
       } catch (error) {
         handleFirestoreError(error, OperationType.DELETE, path);
       }
     },
-    [user, refreshLocalOnly]
+    [user, refreshLocalOnly, deleteRowFromSupabase]
   );
 
   const saveToken = useCallback(
     async (t: Omit<ApiToken, "id" | "createdAt" | "updatedAt" | "userId"> & { id?: string; userId?: string; createdAt?: string }) => {
       if (!user) {
-        const saved = await LocalDB.saveToken({ ...t, userId: "default-user" });
-        await refreshLocalOnly();
+        const saved = await LocalDB.saveToken({ ...t, userId: DEFAULT_SUPABASE_USER_ID });
+        const loaded = await refreshLocalOnly();
+        if (saved.provider === "supabase") {
+          refreshSupabaseStatus(loaded).catch(() => {});
+        }
+        mirrorRowToSupabase("tokens", saved);
         return saved;
       }
 
@@ -862,12 +1076,13 @@ export function useWorkspace() {
           }
         }
         await setDoc(doc(db, "users", uid, "tokens", id), payload);
+        mirrorRowToSupabase("tokens", payload);
         return payload;
       } catch (error) {
         handleFirestoreError(error, OperationType.WRITE, path);
       }
     },
-    [user, tokens, refreshLocalOnly]
+    [user, tokens, refreshLocalOnly, refreshSupabaseStatus, mirrorRowToSupabase]
   );
 
   const deleteToken = useCallback(
@@ -875,6 +1090,7 @@ export function useWorkspace() {
       if (!user) {
         await LocalDB.deleteToken(id);
         await refreshLocalOnly();
+        deleteRowFromSupabase("tokens", id);
         return;
       }
 
@@ -882,11 +1098,87 @@ export function useWorkspace() {
       const path = `users/${uid}/tokens/${id}`;
       try {
         await deleteDoc(doc(db, "users", uid, "tokens", id));
+        deleteRowFromSupabase("tokens", id);
       } catch (error) {
         handleFirestoreError(error, OperationType.DELETE, path);
       }
     },
-    [user, refreshLocalOnly]
+    [user, refreshLocalOnly, deleteRowFromSupabase]
+  );
+
+  const pushAllToSupabase = useCallback(async () => {
+    setSupabaseState((prev) => ({ ...prev, syncing: true }));
+    try {
+      const { supabaseUrl, supabaseKey } = getSupabaseCreds();
+      const resp = await trackedFetch(
+        "/api/supabase/push",
+        {
+          method: "POST",
+          headers: buildSupabaseHeaders(),
+          body: JSON.stringify({
+            userId: effectiveUserId,
+            supabaseUrl: supabaseUrl || undefined,
+            supabaseKey: supabaseKey || undefined,
+            tables: {
+              bookmarks,
+              emails,
+              folders,
+              tags,
+              prompts,
+              tokens
+            }
+          })
+        },
+        "storage"
+      );
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok || !data.ok) {
+        throw new Error(data?.error || Object.values(data?.errors || {})[0] || "Push failed");
+      }
+      await refreshSupabaseStatus();
+      return data.counts as Record<string, number>;
+    } finally {
+      setSupabaseState((prev) => ({ ...prev, syncing: false }));
+    }
+  }, [effectiveUserId, bookmarks, emails, folders, tags, prompts, tokens, getSupabaseCreds, buildSupabaseHeaders, refreshSupabaseStatus]);
+
+  const pullAllFromSupabase = useCallback(
+    async (allUsers: boolean = false) => {
+      setSupabaseState((prev) => ({ ...prev, syncing: true }));
+      try {
+        const { supabaseUrl, supabaseKey } = getSupabaseCreds();
+        const resp = await trackedFetch(
+          "/api/supabase/pull",
+          {
+            method: "POST",
+            headers: buildSupabaseHeaders(),
+            body: JSON.stringify({
+              userId: effectiveUserId,
+              allUsers,
+              supabaseUrl: supabaseUrl || undefined,
+              supabaseKey: supabaseKey || undefined
+            })
+          },
+          "storage"
+        );
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok || !data.ok) {
+          throw new Error(data?.error || Object.values(data?.errors || {})[0] || "Pull failed");
+        }
+        const pulled = data.tables || {};
+        for (const f of pulled.folders || []) await saveFolder(f);
+        for (const tg of pulled.tags || []) await saveTag(tg);
+        for (const b of pulled.bookmarks || []) await saveBookmark(b);
+        for (const e of pulled.emails || []) await saveEmail(e);
+        for (const pr of pulled.prompts || []) await savePrompt(pr);
+        for (const tk of pulled.tokens || []) await saveToken(tk);
+        await refreshSupabaseStatus();
+        return pulled as Record<string, any[]>;
+      } finally {
+        setSupabaseState((prev) => ({ ...prev, syncing: false }));
+      }
+    },
+    [effectiveUserId, getSupabaseCreds, buildSupabaseHeaders, saveFolder, saveTag, saveBookmark, saveEmail, savePrompt, saveToken, refreshSupabaseStatus]
   );
 
   return {
@@ -899,6 +1191,11 @@ export function useWorkspace() {
     trashBookmarks,
     trashEmails,
     loading,
+    effectiveUserId,
+    supabaseState,
+    refreshSupabaseStatus,
+    pushAllToSupabase,
+    pullAllFromSupabase,
     refreshAll,
     saveBookmark,
     deleteBookmark,

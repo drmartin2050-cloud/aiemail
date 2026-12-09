@@ -4,10 +4,11 @@
  */
 
 import React, { useState, useRef, useEffect } from "react";
-import { Bookmark, EmailContact, ChatMessage, PriorityType, ApiToken } from "../../types";
+import { Bookmark, EmailContact, Folder, Tag, AIPrompt, ChatMessage, PriorityType, ApiToken } from "../../types";
 import { useLanguage } from "../../contexts/LanguageContext";
 import { AIService } from "../../services/api";
-import { LOCAL_BUILTIN_MODEL_ID } from "../../services/localAiEngine";
+import { normalizeHttpUrl, buildFaviconForUrl, deriveReadableTitleFromUrl } from "../../services/db";
+import { LOCAL_BUILTIN_MODEL_ID, normalizeArabicAndText } from "../../services/localAiEngine";
 import {
   Sparkles,
   MessageSquare,
@@ -27,11 +28,23 @@ import {
 interface AIChatbotProps {
   bookmarks: Bookmark[];
   emails: EmailContact[];
+  folders?: Folder[];
+  tags?: Tag[];
+  prompts?: AIPrompt[];
+  tokens?: ApiToken[];
   refreshAll: () => Promise<void>;
   mergeDuplicates: () => Promise<{ mergedBookmarks: number; mergedEmails: number }>;
   onSaveBookmark?: (b: any) => Promise<any>;
+  onDeleteBookmark?: (id: string, permanent?: boolean) => Promise<void>;
   onSaveEmail?: (e: any) => Promise<any>;
+  onDeleteEmail?: (id: string) => Promise<void>;
+  onSaveFolder?: (f: any) => Promise<any>;
+  onSaveTag?: (t: any) => Promise<any>;
+  onSavePrompt?: (p: any) => Promise<any>;
   onSaveToken?: (t: Partial<ApiToken>) => Promise<any>;
+  onMoveToFolder?: (itemId: string, itemType: "bookmark" | "email", folderId: string | null) => Promise<void> | void;
+  onSearchApply?: (bookmarkIds: string[] | null, emailIds: string[] | null, query: string, navigateTo?: string) => void;
+  onNavigate?: (section: string) => void;
   onScanAndDeleteBroken?: (permanent?: boolean) => Promise<{ scanned: number; deleted: number }>;
   auditAllSavedWebsites?: () => Promise<number>;
 }
@@ -44,15 +57,28 @@ interface ExtendedChatMessage extends ChatMessage {
 export function AIChatbot({
   bookmarks,
   emails,
+  folders = [],
+  tags = [],
+  prompts = [],
+  tokens = [],
   refreshAll,
   mergeDuplicates,
   onSaveBookmark,
+  onDeleteBookmark,
   onSaveEmail,
+  onDeleteEmail,
+  onSaveFolder,
+  onSaveTag,
+  onSavePrompt,
   onSaveToken,
+  onMoveToFolder,
+  onSearchApply,
+  onNavigate,
   onScanAndDeleteBroken,
   auditAllSavedWebsites
 }: AIChatbotProps) {
   const { t, language } = useLanguage();
+  const isAr = language === "ar";
   const [isOpen, setIsOpen] = useState(false);
   const [showAiConfig, setShowAiConfig] = useState(false);
   const [selectedModel, setSelectedModel] = useState<string>(() => {
@@ -66,7 +92,6 @@ export function AIChatbot({
   const [inputMsg, setInputMsg] = useState("");
   const [loading, setLoading] = useState(false);
 
-  // Inline AI Key & Health state
   const [inlineGroqKey, setInlineGroqKey] = useState<string>(() => AIService.getSavedInlineGroqKey());
   const [showKeyText, setShowKeyText] = useState(false);
   const [testingKey, setTestingKey] = useState(false);
@@ -105,105 +130,204 @@ export function AIChatbot({
     }
   }, [isOpen, messages.length, t]);
 
+  const appendNote = (content: string) => {
+    setMessages((prev) => [
+      ...prev,
+      {
+        id: Math.random().toString(36).substring(3),
+        role: "assistant",
+        content,
+        createdAt: new Date().toISOString()
+      }
+    ]);
+  };
+
   const executeAssistantAction = async (reply: {
     text: string;
     action?: string;
     payload?: any;
     modelUsed?: string;
   }) => {
-    if (reply.action === "merge-duplicates") {
-      setLoading(true);
+    const act = reply.action || "none";
+    const p = reply.payload;
+
+    if (act === "merge-duplicates") {
       const results = await mergeDuplicates();
-      const actionDoneMessage: ExtendedChatMessage = {
-        id: Math.random().toString(36).substring(3),
-        role: "assistant",
-        content:
-          language === "ar"
-            ? `✅ اكتمل دمج مصفوفات البيانات المكررة بنجاح!\n- المواقع المدمجة: دمج **${results.mergedBookmarks}** رابط.\n- الاتصالات المكررة: دمج **${results.mergedEmails}** بريد إلكتروني.`
-            : `✅ Duplicate merging completed successfully!\n- Bookmarks Consolidated: **${results.mergedBookmarks}** duplicate links removed.\n- Email Contacts Cleaned: **${results.mergedEmails}** contacts merged.`,
-        createdAt: new Date().toISOString()
-      };
-      setMessages((prev) => [...prev, actionDoneMessage]);
-    } else if (reply.action === "save-bookmark" && reply.payload && onSaveBookmark) {
-      setLoading(true);
-      let hostname = "example.com";
-      try {
-        hostname = new URL(reply.payload.url).hostname;
-      } catch {
-        hostname = "example.com";
-      }
-      const faviconUrl = `https://www.google.com/s2/favicons?domain=${hostname}&sz=128`;
+      appendNote(
+        isAr
+          ? `✅ اكتمل دمج التكرارات: تم دمج **${results.mergedBookmarks}** رابط و **${results.mergedEmails}** بريد إلكتروني.`
+          : `✅ Duplicate merging complete: **${results.mergedBookmarks}** bookmarks and **${results.mergedEmails}** emails consolidated.`
+      );
+    } else if (act === "save-bookmark" && p && onSaveBookmark) {
+      const urlNorm = normalizeHttpUrl(p.url || "");
+      if (!urlNorm) return;
+      const targetFolder = p.folderName
+        ? folders.find((f) => normalizeArabicAndText(f.name) === normalizeArabicAndText(String(p.folderName)))
+        : p.folderId
+        ? folders.find((f) => f.id === p.folderId)
+        : undefined;
+      const titleStr = (p.title || "").trim() || deriveReadableTitleFromUrl(urlNorm);
       await onSaveBookmark({
-        ...reply.payload,
-        faviconUrl,
+        ...p,
+        url: urlNorm,
+        title: titleStr,
+        faviconUrl: buildFaviconForUrl(urlNorm),
+        folderId: targetFolder?.id || undefined,
         isBroken: false,
-        favorite: false,
-        createdAt: new Date().toISOString()
+        favorite: Boolean(p.favorite)
       });
       await refreshAll();
-      const actionDoneMessage: ExtendedChatMessage = {
-        id: Math.random().toString(36).substring(3),
-        role: "assistant",
-        content:
-          language === "ar"
-            ? `✅ تم بنجاح حفظ موقع الويب بالذكاء الاصطناعي!\n- الاسم: **${reply.payload.title}**\n- الرابط: ${reply.payload.url}\n- التصنيف: **${reply.payload.category || "OTHER"}**`
-            : `✅ Bookmark successfully saved via AI!\n- Title: **${reply.payload.title}**\n- Link: ${reply.payload.url}\n- Category: **${reply.payload.category || "OTHER"}**`,
-        createdAt: new Date().toISOString()
-      };
-      setMessages((prev) => [...prev, actionDoneMessage]);
-    } else if (reply.action === "save-email" && reply.payload && onSaveEmail) {
-      setLoading(true);
+      appendNote(
+        isAr
+          ? `✅ تم حفظ الموقع **${titleStr}** (${urlNorm})${targetFolder ? ` داخل مجلد "${targetFolder.name}"` : ""}.`
+          : `✅ Saved website **${titleStr}** (${urlNorm}).`
+      );
+    } else if (act === "save-email" && p && onSaveEmail) {
       await onSaveEmail({
-        ...reply.payload,
-        priority: PriorityType.MEDIUM,
-        createdAt: new Date().toISOString()
+        ...p,
+        priority: p.priority || PriorityType.MEDIUM
       });
       await refreshAll();
-      const actionDoneMessage: ExtendedChatMessage = {
-        id: Math.random().toString(36).substring(3),
-        role: "assistant",
-        content:
-          language === "ar"
-            ? `✅ تم بنجاح حفظ جهة الاتصال بالذكاء الاصطناعي!\n- الاسم: **${reply.payload.name || reply.payload.email}**\n- البريد الإلكتروني: ${reply.payload.email}\n- الشركة: **${reply.payload.company || "غير محددة"}**`
-            : `✅ Email contact successfully indexed via AI!\n- Name: **${reply.payload.name || reply.payload.email}**\n- Email: ${reply.payload.email}\n- Company: **${reply.payload.company || "Unspecified"}**`,
-        createdAt: new Date().toISOString()
-      };
-      setMessages((prev) => [...prev, actionDoneMessage]);
-    } else if (reply.action === "delete-broken-links" && onScanAndDeleteBroken) {
-      setLoading(true);
-      const permanent = Boolean(reply.payload?.permanent);
+      appendNote(
+        isAr
+          ? `✅ تم حفظ البريد الإلكتروني **${p.email}** في دليل جهات الاتصال.`
+          : `✅ Saved email contact **${p.email}**.`
+      );
+    } else if (act === "save-token" && p && onSaveToken) {
+      await onSaveToken({
+        name: p.name || `${String(p.provider || "custom").toUpperCase()} Key`,
+        provider: p.provider || "custom",
+        tokenValue: p.tokenValue || "",
+        baseUrl: p.baseUrl,
+        model: p.model,
+        environment: p.environment || "production",
+        isActive: p.isActive ?? true
+      });
+      await refreshAll();
+      appendNote(
+        isAr
+          ? `🔑 تم حفظ التوكين **${p.name || p.provider}** في خزنة المفاتيح.`
+          : `🔑 Saved token **${p.name || p.provider}** to Vault.`
+      );
+    } else if (act === "create-folder" && p && onSaveFolder) {
+      const fType = p.type === "bookmark" || p.type === "email" || p.type === "all" ? p.type : "all";
+      await onSaveFolder({
+        name: String(p.name || (isAr ? "مجلد جديد" : "New Folder")).trim(),
+        parentId: null,
+        type: fType
+      });
+      await refreshAll();
+      appendNote(
+        isAr
+          ? `📁 تم إنشاء مجلد **${p.name}** بنجاح (التصنيف: ${fType === "bookmark" ? "مواقع" : fType === "email" ? "إيميلات" : "الكل"}).`
+          : `📁 Created folder **${p.name}** (${fType}).`
+      );
+    } else if (act === "create-tag" && p && onSaveTag) {
+      await onSaveTag({
+        name: String(p.name || "tag").replace(/^#/, "").trim(),
+        color: p.color || "#6366f1"
+      });
+      await refreshAll();
+      appendNote(
+        isAr ? `🏷️ تم إنشاء الوسم **#${p.name}** بنجاح.` : `🏷️ Created tag **#${p.name}**.`
+      );
+    } else if (act === "save-prompt" && p && onSavePrompt) {
+      await onSavePrompt({
+        titleAr: p.titleAr || p.titleEn || "برومبت مخصص",
+        titleEn: p.titleEn || p.titleAr || "Custom Prompt",
+        promptText: p.promptText || "",
+        targetProvider: p.targetProvider || "groq",
+        categoryAr: p.categoryAr || "عام",
+        categoryEn: p.categoryEn || "General"
+      });
+      await refreshAll();
+      appendNote(
+        isAr ? `✨ تم حفظ البرومبت **${p.titleAr || p.titleEn}** في بنك البرومبتات.` : `✨ Saved prompt **${p.titleEn || p.titleAr}**.`
+      );
+    } else if (act === "delete-bookmark" && p && onDeleteBookmark) {
+      const target = bookmarks.find(
+        (b) =>
+          (p.id && b.id === p.id) ||
+          (p.url && normalizeHttpUrl(b.url).toLowerCase() === normalizeHttpUrl(String(p.url)).toLowerCase()) ||
+          (p.title && normalizeArabicAndText(b.title).includes(normalizeArabicAndText(String(p.title))))
+      );
+      if (target) {
+        await onDeleteBookmark(target.id, Boolean(p.permanent));
+        appendNote(
+          isAr
+            ? `🗑️ تم حذف الموقع **${target.title}**${p.permanent ? " نهائياً" : " (نُقل للمهملات)"}.`
+            : `🗑️ Deleted bookmark **${target.title}**.`
+        );
+      } else {
+        appendNote(isAr ? "لم أجد موقعاً مطابقاً للحذف." : "Could not find matching bookmark to delete.");
+      }
+    } else if (act === "delete-email" && p && onDeleteEmail) {
+      const target = emails.find(
+        (e) =>
+          (p.id && e.id === p.id) ||
+          (p.email && e.email.toLowerCase() === String(p.email).trim().toLowerCase())
+      );
+      if (target) {
+        await onDeleteEmail(target.id);
+        appendNote(
+          isAr ? `🗑️ تم حذف البريد **${target.email}** (نُقل للمهملات).` : `🗑️ Deleted email **${target.email}**.`
+        );
+      } else {
+        appendNote(isAr ? "لم أجد جهة اتصال مطابقة للحذف." : "Could not find matching email.");
+      }
+    } else if (act === "move-to-folder" && p && onMoveToFolder) {
+      const targetFolder = folders.find(
+        (f) =>
+          (p.folderId && f.id === p.folderId) ||
+          (p.folderName && normalizeArabicAndText(f.name) === normalizeArabicAndText(String(p.folderName)))
+      );
+      if (!targetFolder) {
+        appendNote(isAr ? "المجلد المطلوب غير موجود." : "Target folder not found.");
+        return;
+      }
+      const q = normalizeArabicAndText(String(p.query || ""));
+      if (p.itemType === "email") {
+        const em = emails.find((x) => x.id === p.itemId || (q && normalizeArabicAndText(`${x.email} ${x.name || ""}`).includes(q)));
+        if (em) {
+          await onMoveToFolder(em.id, "email", targetFolder.id);
+          appendNote(isAr ? `📁 تم نقل **${em.email}** إلى "${targetFolder.name}".` : `📁 Moved **${em.email}** to "${targetFolder.name}".`);
+        }
+      } else {
+        const bm = bookmarks.find((x) => x.id === p.itemId || (q && normalizeArabicAndText(`${x.title} ${x.url}`).includes(q)));
+        if (bm) {
+          await onMoveToFolder(bm.id, "bookmark", targetFolder.id);
+          appendNote(isAr ? `📁 تم نقل **${bm.title}** إلى "${targetFolder.name}".` : `📁 Moved **${bm.title}** to "${targetFolder.name}".`);
+        }
+      }
+    } else if (act === "search-workspace" && p && onSearchApply) {
+      const bIds = Array.isArray(p.bookmarkIds) ? p.bookmarkIds : null;
+      const eIds = Array.isArray(p.emailIds) ? p.emailIds : null;
+      onSearchApply(bIds, eIds, String(p.query || ""), p.navigateTo);
+    } else if (act === "navigate" && p?.section && onNavigate) {
+      onNavigate(String(p.section));
+    } else if (act === "delete-broken-links" && onScanAndDeleteBroken) {
+      const permanent = Boolean(p?.permanent);
       const result = await onScanAndDeleteBroken(permanent);
-      const actionDoneMessage: ExtendedChatMessage = {
-        id: Math.random().toString(36).substring(3),
-        role: "assistant",
-        content:
-          result.deleted > 0
-            ? language === "ar"
-              ? `✅ تم فحص **${result.scanned}** رابط وحذف **${result.deleted}** من الروابط المكسورة ${permanent ? "نهائياً" : "ونقلها إلى سلة المهملات"}.`
-              : `✅ Scanned **${result.scanned}** bookmarks and deleted **${result.deleted}** broken links ${permanent ? "permanently" : "(moved to Trash)"}.`
-            : language === "ar"
-            ? `✅ تم فحص **${result.scanned}** رابط — جميع روابطك تعمل بشكل سليم ولا توجد روابط مكسورة.`
-            : `✅ Scanned **${result.scanned}** bookmarks — all links are reachable with 0 broken links.`,
-        createdAt: new Date().toISOString()
-      };
-      setMessages((prev) => [...prev, actionDoneMessage]);
-    } else if (reply.action === "audit-links" && auditAllSavedWebsites) {
-      setLoading(true);
+      appendNote(
+        result.deleted > 0
+          ? isAr
+            ? `✅ تم فحص **${result.scanned}** رابط وحذف **${result.deleted}** من الروابط المكسورة ${permanent ? "نهائياً" : "ونقلها للمهملات"}.`
+            : `✅ Scanned **${result.scanned}** links and deleted **${result.deleted}** broken links.`
+          : isAr
+          ? `✅ تم فحص **${result.scanned}** رابط — جميع روابطك تعمل بشكل سليم.`
+          : `✅ Scanned **${result.scanned}** bookmarks — 0 broken links.`
+      );
+    } else if (act === "audit-links" && auditAllSavedWebsites) {
       const brokenCount = await auditAllSavedWebsites();
-      const actionDoneMessage: ExtendedChatMessage = {
-        id: Math.random().toString(36).substring(3),
-        role: "assistant",
-        content:
-          brokenCount > 0
-            ? language === "ar"
-              ? `⚠️ اكتمل الفحص الحقيقي: تم رصد **${brokenCount}** رابط مكسور أو لا يستجيب. يمكنك قول "امسح الروابط المكسورة" لحذفها فوراً.`
-              : `⚠️ Live audit completed: Found **${brokenCount}** unreachable links. You can ask me to delete broken links anytime.`
-            : language === "ar"
-            ? `✅ اكتمل الفحص الحقيقي: جميع الروابط المحفوظة سليمة (0 رابط مكسور).`
-            : `✅ Live audit completed: All saved links are healthy (0 broken).`,
-        createdAt: new Date().toISOString()
-      };
-      setMessages((prev) => [...prev, actionDoneMessage]);
+      appendNote(
+        brokenCount > 0
+          ? isAr
+            ? `⚠️ اكتمل الفحص: تم رصد **${brokenCount}** رابط مكسور. يمكنك طلب حذفه الآن.`
+            : `⚠️ Audit complete: Flagged **${brokenCount}** broken links.`
+          : isAr
+          ? `✅ اكتمل الفحص: جميع الروابط المحفوظة سليمة (0 مكسور).`
+          : `✅ Audit complete: All links healthy.`
+      );
     }
   };
 
@@ -230,7 +354,12 @@ export function AIChatbot({
         content: m.content
       }));
 
-      const reply = await AIService.sendChatMessage(apiMessages, bookmarks, emails, language, effectiveModel);
+      const reply = await AIService.sendChatMessage(apiMessages, bookmarks, emails, language, effectiveModel, {
+        folders,
+        tags,
+        prompts,
+        tokens
+      });
       if (reply.modelUsed) {
         setLastModelUsed(reply.modelUsed);
       }
@@ -273,7 +402,7 @@ export function AIChatbot({
       AIService.saveInlineGroqKey("");
       setKeyStatusMsg({
         ok: true,
-        text: language === "ar" ? "تم مسح مفتاح Groq الداخلي." : "Cleared in-app Groq key."
+        text: isAr ? "تم مسح مفتاح Groq الداخلي." : "Cleared in-app Groq key."
       });
       const health = await AIService.checkServerAiHealth();
       setAiHealth(health);
@@ -306,26 +435,20 @@ export function AIChatbot({
         }
         setKeyStatusMsg({
           ok: true,
-          text:
-            language === "ar"
-              ? `✅ المفتاح شغال وتم حفظه داخل البرنامج (${check.detail})`
-              : `✅ Key verified & saved in-app (${check.detail})`
+          text: isAr ? `✅ المفتاح شغال وتم حفظه (${check.detail})` : `✅ Key verified & saved (${check.detail})`
         });
         const health = await AIService.checkServerAiHealth();
         setAiHealth(health);
       } else {
         setKeyStatusMsg({
           ok: false,
-          text:
-            language === "ar"
-              ? `❌ المفتاح غير صالح: ${check.detail}`
-              : `❌ Invalid key: ${check.detail}`
+          text: isAr ? `❌ المفتاح غير صالح: ${check.detail}` : `❌ Invalid key: ${check.detail}`
         });
       }
     } catch (err: any) {
       setKeyStatusMsg({
         ok: false,
-        text: err?.message || (language === "ar" ? "تعذر التحقق من المفتاح." : "Key verification failed.")
+        text: err?.message || (isAr ? "تعذر التحقق من المفتاح." : "Key verification failed.")
       });
     } finally {
       setTestingKey(false);
@@ -342,10 +465,6 @@ export function AIChatbot({
     }
   };
 
-  const handleQuickExample = () => {
-    setInputMsg(t("aiExample"));
-  };
-
   const clearChat = () => {
     setMessages([
       {
@@ -359,7 +478,7 @@ export function AIChatbot({
 
   const resolvedModelBadge =
     lastModelUsed === LOCAL_BUILTIN_MODEL_ID || selectedModel === LOCAL_BUILTIN_MODEL_ID
-      ? language === "ar"
+      ? isAr
         ? "المحرك الذكي الداخلي (بدون مفتاح)"
         : "Built-in Local Engine (No Key)"
       : lastModelUsed ||
@@ -378,9 +497,9 @@ export function AIChatbot({
       {isOpen && (
         <div
           id="ai_chat_window"
-          className="bg-white dark:bg-gray-900 border border-gray-205 dark:border-gray-800 rounded-3xl shadow-xl w-85 h-120 mb-4 flex flex-col justify-between overflow-hidden sm:w-96"
+          className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 rounded-3xl shadow-2xl w-85 h-[32rem] mb-4 flex flex-col justify-between overflow-hidden sm:w-96"
         >
-          {/* Panel Header */}
+          {/* Header */}
           <div className="bg-indigo-600 px-4 py-3.5 text-white flex items-center justify-between" id="ai_chat_header">
             <div className="flex items-center gap-2 min-w-0">
               <Sparkles className="h-5 w-5 text-indigo-200 fill-indigo-200/20 animate-pulse shrink-0" />
@@ -400,7 +519,7 @@ export function AIChatbot({
                 className={`p-1.5 rounded-lg transition cursor-pointer ${
                   showAiConfig ? "bg-white text-indigo-700" : "hover:bg-white/10 text-white/90 hover:text-white"
                 }`}
-                title={language === "ar" ? "تشغيل الذكاء من داخل البرنامج / مفتاح Groq" : "In-App AI & Key Settings"}
+                title={isAr ? "مفتاح Groq والمحرك الداخلي" : "In-App AI Key Settings"}
               >
                 <KeyRound className="h-4 w-4" />
               </button>
@@ -409,7 +528,7 @@ export function AIChatbot({
                 type="button"
                 onClick={clearChat}
                 className="p-1.5 hover:bg-white/10 text-white/80 hover:text-white rounded-lg transition cursor-pointer"
-                title={language === "ar" ? "إعادة ضبط المحادثة" : "Reset chat"}
+                title={isAr ? "إعادة ضبط المحادثة" : "Reset chat"}
               >
                 <Trash2 className="h-4 w-4" />
               </button>
@@ -419,18 +538,18 @@ export function AIChatbot({
                 onClick={() => setIsOpen(false)}
                 className="p-1.5 hover:bg-white/10 text-white/85 hover:text-white rounded-lg transition cursor-pointer"
               >
-                <X className="h-4.5 w-4.5" />
+                <X className="h-4 w-4" />
               </button>
             </div>
           </div>
 
-          {/* Subheader Model Toggle Selector */}
+          {/* Model Toggle */}
           <div
-            className="bg-slate-50 dark:bg-gray-850 px-4 py-2 border-b border-gray-150 dark:border-gray-800/80 flex items-center justify-between gap-2 text-xs"
-            style={{ direction: language === "ar" ? "rtl" : "ltr" }}
+            className="bg-slate-50 dark:bg-gray-950 px-4 py-2 border-b border-gray-200 dark:border-gray-800 flex items-center justify-between gap-2 text-xs"
+            style={{ direction: isAr ? "rtl" : "ltr" }}
           >
             <span className="text-gray-500 font-sans font-bold text-[10px] shrink-0">
-              {language === "ar" ? "⚡ المحرك:" : "⚡ Engine:"}
+              {isAr ? "⚡ المحرك:" : "⚡ Engine:"}
             </span>
             <select
               id="ai_model_select"
@@ -443,28 +562,28 @@ export function AIChatbot({
               }}
               className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 text-[10px] font-sans font-bold rounded-lg px-2 py-1 text-gray-800 dark:text-gray-200 focus:outline-none cursor-pointer focus:ring-1 focus:ring-indigo-500 max-w-[225px]"
             >
-              <option value="auto">{language === "ar" ? "تلقائي ذكي (Groq المجاني)" : "Auto Best Free (Groq)"}</option>
+              <option value="auto">{isAr ? "تلقائي ذكي (Groq + محرك داخلي)" : "Auto Smart (Groq + Built-in)"}</option>
               <option value={LOCAL_BUILTIN_MODEL_ID}>
-                {language === "ar" ? "🏠 المحرك الذكي الداخلي (بدون مفتاح / أوفلاين)" : "🏠 Built-in Local Engine (Zero-Key)"}
+                {isAr ? "🏠 المحرك الذكي الداخلي (بدون مفتاح)" : "🏠 Built-in Local Engine (Zero-Key)"}
               </option>
-              <option value="gpt-oss-120b">{language === "ar" ? "GPT-OSS 120B (مجاني - الأقوى)" : "GPT-OSS 120B (Free Flagship)"}</option>
-              <option value="gpt-oss-20b">{language === "ar" ? "GPT-OSS 20B (مجاني - فائق السرعة)" : "GPT-OSS 20B (Free Ultra-Fast)"}</option>
-              <option value="qwen3">{language === "ar" ? "Qwen 3.8 27B (مجاني - متعدد المهام)" : "Qwen 3.8 27B (Free Versatile)"}</option>
-              <option value="allam-2-7b">{language === "ar" ? "ALLaM 2 7B (مجاني - داعم للعربية)" : "ALLaM 2 7B (Free Arabic-Tuned)"}</option>
+              <option value="gpt-oss-120b">{isAr ? "GPT-OSS 120B (مجاني)" : "GPT-OSS 120B (Free)"}</option>
+              <option value="gpt-oss-20b">{isAr ? "GPT-OSS 20B (سريع)" : "GPT-OSS 20B (Fast)"}</option>
+              <option value="qwen3">{isAr ? "Qwen 3.8 27B (مجاني)" : "Qwen 3.8 27B (Free)"}</option>
+              <option value="allam-2-7b">{isAr ? "ALLaM 2 7B (عربي)" : "ALLaM 2 7B (Arabic)"}</option>
             </select>
           </div>
 
-          {/* Collapsible In-App AI Key & Local Engine Config Panel */}
+          {/* Collapsible Key Panel */}
           {showAiConfig && (
             <div
               id="ai_inapp_config_panel"
-              className="bg-indigo-50/80 dark:bg-gray-800/90 border-b border-indigo-200/70 dark:border-gray-700 px-4 py-3 space-y-2.5 text-xs"
-              style={{ direction: language === "ar" ? "rtl" : "ltr" }}
+              className="bg-indigo-50/80 dark:bg-gray-800/90 border-b border-indigo-200 dark:border-gray-700 px-4 py-3 space-y-2.5 text-xs"
+              style={{ direction: isAr ? "rtl" : "ltr" }}
             >
               <div className="flex items-center justify-between gap-2">
                 <span className="font-bold text-indigo-900 dark:text-indigo-200 text-[11px] flex items-center gap-1.5">
                   <KeyRound className="h-3.5 w-3.5 text-indigo-600" />
-                  {language === "ar" ? "تشغيل الذكاء الاصطناعي من داخل البرنامج" : "Run AI Inside App"}
+                  {isAr ? "تشغيل الذكاء الاصطناعي من داخل البرنامج" : "Run AI Inside App"}
                 </span>
                 {aiHealth && (
                   <span
@@ -475,16 +594,10 @@ export function AIChatbot({
                     }`}
                   >
                     {aiHealth.serverEnvConfigured
-                      ? language === "ar"
-                        ? "سيرفر متصل"
-                        : "Server Ready"
+                      ? isAr ? "سيرفر متصل" : "Server Ready"
                       : aiHealth.hasClientKey
-                      ? language === "ar"
-                        ? "مفتاح داخلي نشط"
-                        : "In-App Key Active"
-                      : language === "ar"
-                      ? "بلا مفتاح Groq"
-                      : "No Groq Key"}
+                      ? isAr ? "مفتاح داخلي نشط" : "In-App Key Active"
+                      : isAr ? "وضع المحرك الداخلي" : "Local Fallback"}
                   </span>
                 )}
               </div>
@@ -515,24 +628,12 @@ export function AIChatbot({
                   onClick={handleSaveAndTestInlineKey}
                   className="px-2.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-[11px] font-bold shrink-0 cursor-pointer"
                 >
-                  {testingKey
-                    ? "..."
-                    : inlineGroqKey.trim()
-                    ? language === "ar"
-                      ? "اختبار وحفظ"
-                      : "Verify & Save"
-                    : language === "ar"
-                    ? "مسح"
-                    : "Clear"}
+                  {testingKey ? "..." : inlineGroqKey.trim() ? (isAr ? "اختبار وحفظ" : "Verify & Save") : (isAr ? "مسح" : "Clear")}
                 </button>
               </div>
 
               {keyStatusMsg && (
-                <p
-                  className={`text-[10px] font-semibold flex items-center gap-1 ${
-                    keyStatusMsg.ok ? "text-emerald-700 dark:text-emerald-300" : "text-rose-600 dark:text-rose-400"
-                  }`}
-                >
+                <p className={`text-[10px] font-semibold flex items-center gap-1 ${keyStatusMsg.ok ? "text-emerald-700 dark:text-emerald-300" : "text-rose-600 dark:text-rose-400"}`}>
                   {keyStatusMsg.ok ? <CheckCircle2 className="h-3 w-3 shrink-0" /> : <AlertCircle className="h-3 w-3 shrink-0" />}
                   <span>{keyStatusMsg.text}</span>
                 </p>
@@ -545,20 +646,16 @@ export function AIChatbot({
                 className="w-full py-1.5 px-2.5 rounded-lg bg-white dark:bg-gray-900 border border-indigo-200 dark:border-gray-700 hover:bg-indigo-100/60 text-indigo-700 dark:text-indigo-300 text-[11px] font-bold flex items-center justify-center gap-1.5 cursor-pointer transition"
               >
                 <Cpu className="h-3.5 w-3.5" />
-                <span>
-                  {language === "ar"
-                    ? "تشغيل المحرك الذكي الداخلي الآن (يعمل بلا مفتاح أوفلاين)"
-                    : "Activate Built-in Local AI (Works Without Key)"}
-                </span>
+                <span>{isAr ? "تفعيل المحرك الداخلي الفوري (بدون مفتاح)" : "Activate Built-in Local AI"}</span>
               </button>
             </div>
           )}
 
-          {/* Conversation Core Scroller Body */}
+          {/* Conversation Scroller */}
           <div
             id="ai_chat_stream_scroller"
             ref={chatScrollerRef}
-            className="flex-1 overflow-y-auto px-5 py-4 space-y-3 bg-gray-50/50 dark:bg-gray-950/20"
+            className="flex-1 overflow-y-auto px-5 py-4 space-y-3 bg-gray-50/60 dark:bg-gray-950/30"
           >
             {messages.map((m) => (
               <div
@@ -566,8 +663,8 @@ export function AIChatbot({
                 className={`flex gap-2.5 max-w-[88%] ${m.role === "user" ? "ml-auto flex-row-reverse" : "mr-auto"}`}
               >
                 {m.role !== "user" && (
-                  <div className="h-8 w-8 bg-indigo-50 dark:bg-indigo-950 text-indigo-600 rounded-xl flex items-center justify-center shrink-0 border border-indigo-150/40">
-                    <Sparkles className="h-4 w-4 fill-indigo-500/10" />
+                  <div className="h-8 w-8 bg-indigo-50 dark:bg-indigo-950 text-indigo-600 rounded-xl flex items-center justify-center shrink-0 border border-indigo-100 dark:border-indigo-900">
+                    <Sparkles className="h-4 w-4" />
                   </div>
                 )}
 
@@ -575,8 +672,8 @@ export function AIChatbot({
                   <div
                     className={`rounded-2xl px-4 py-2 text-xs font-sans whitespace-pre-wrap leading-relaxed shadow-sm break-words ${
                       m.role === "user"
-                        ? "bg-indigo-600 text-white border border-indigo-75"
-                        : "bg-white dark:bg-gray-900 text-gray-800 dark:text-gray-200 border border-gray-150/45 dark:border-gray-800"
+                        ? "bg-indigo-600 text-white"
+                        : "bg-white dark:bg-gray-900 text-gray-800 dark:text-gray-200 border border-gray-200 dark:border-gray-800"
                     }`}
                   >
                     {m.content}
@@ -590,9 +687,7 @@ export function AIChatbot({
                         className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-bold flex items-center gap-1 cursor-pointer shadow-sm"
                       >
                         <Cpu className="h-3 w-3" />
-                        <span>
-                          {language === "ar" ? "تشغيل بالمحرك الداخلي الآن" : "Run with Local Engine"}
-                        </span>
+                        <span>{isAr ? "تشغيل بالمحرك الداخلي" : "Run Locally"}</span>
                       </button>
                       <button
                         type="button"
@@ -600,13 +695,13 @@ export function AIChatbot({
                         className="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[10px] font-bold flex items-center gap-1 cursor-pointer shadow-sm"
                       >
                         <KeyRound className="h-3 w-3" />
-                        <span>{language === "ar" ? "إدخال مفتاح Groq هنا" : "Enter Groq Key"}</span>
+                        <span>{isAr ? "إدخال مفتاح Groq" : "Groq Key"}</span>
                       </button>
                     </div>
                   )}
 
                   <span className="text-[9px] text-gray-400 block px-1 text-right font-mono">
-                    {new Date(m.createdAt).toLocaleTimeString(language === "ar" ? "ar-EG" : "en-US", {
+                    {new Date(m.createdAt).toLocaleTimeString(isAr ? "ar-EG" : "en-US", {
                       hour: "numeric",
                       minute: "2-digit"
                     })}
@@ -617,29 +712,26 @@ export function AIChatbot({
 
             {loading && (
               <div className="flex gap-2.5 max-w-[85%] mr-auto items-center" id="ai_thinking_state">
-                <div className="h-8 w-8 bg-indigo-50 dark:bg-indigo-950 text-indigo-600 rounded-xl flex items-center justify-center shrink-0 border border-indigo-150/40 animate-spin">
+                <div className="h-8 w-8 bg-indigo-50 dark:bg-indigo-950 text-indigo-600 rounded-xl flex items-center justify-center shrink-0 border border-indigo-100 animate-spin">
                   <Loader2 className="h-4 w-4" />
                 </div>
                 <span className="text-[10px] text-gray-400 font-sans italic">
                   {selectedModel === LOCAL_BUILTIN_MODEL_ID
-                    ? language === "ar"
-                      ? "جاري التنفيذ عبر المحرك الداخلي..."
-                      : "Running via Built-in Local AI..."
-                    : language === "ar"
-                    ? "جاري التفكير والمعالجة عبر Groq..."
-                    : "Thinking via Groq AI..."}
+                    ? isAr ? "جاري التنفيذ عبر المحرك الداخلي..." : "Running locally..."
+                    : isAr ? "جاري التنفيذ الذكي..." : "Thinking via AI..."}
                 </span>
               </div>
             )}
           </div>
 
-          {/* Quick Suggested Queries banner */}
+          {/* Quick Suggestion */}
           {messages.length === 1 && (
             <div className="px-5 pb-2 bg-gray-50/50 dark:bg-transparent" id="suggested_chat_bubbles">
               <button
                 id="btn_run_ai_example_query"
-                onClick={handleQuickExample}
-                className="w-full text-left font-sans bg-white dark:bg-gray-850 hover:bg-indigo-50 hover:text-indigo-600 dark:hover:bg-indigo-950 border border-gray-150/60 dark:border-gray-800 rounded-xl px-3.5 py-2.5 text-[11px] text-gray-500 font-medium transition cursor-pointer flex items-center gap-1.5 leading-snug"
+                type="button"
+                onClick={() => setInputMsg(t("aiExample"))}
+                className="w-full text-left font-sans bg-white dark:bg-gray-800 hover:bg-indigo-50 hover:text-indigo-600 dark:hover:bg-indigo-950 border border-gray-200 dark:border-gray-700 rounded-xl px-3.5 py-2.5 text-[11px] text-gray-500 font-medium transition cursor-pointer flex items-center gap-1.5 leading-snug"
               >
                 <Info className="h-3.5 w-3.5 text-indigo-400 shrink-0" />
                 <span className="truncate">{t("aiExample")}</span>
@@ -647,7 +739,7 @@ export function AIChatbot({
             </div>
           )}
 
-          {/* Input Panel footer form */}
+          {/* Input Form */}
           <form
             id="ai_chat_prompt_form"
             onSubmit={handleSendMessage}
@@ -660,13 +752,13 @@ export function AIChatbot({
               onChange={(e) => setInputMsg(e.target.value)}
               placeholder={t("askAi")}
               disabled={loading}
-              className="flex-1 bg-gray-50 dark:bg-gray-850 border border-gray-150 dark:border-gray-800 text-xs px-3.5 py-2.5 rounded-xl text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500/30 font-sans leading-normal disabled:opacity-50"
+              className="flex-1 bg-gray-50 dark:bg-gray-950 border border-gray-200 dark:border-gray-800 text-xs px-3.5 py-2.5 rounded-xl text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500/30 font-sans leading-normal disabled:opacity-50"
             />
             <button
               type="submit"
               id="ai_chat_send_button"
               disabled={!inputMsg.trim() || loading}
-              className="bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 text-white rounded-xl p-2.5 cursor-pointer transition transform hover:scale-102 active:scale-98 shrink-0 flex items-center justify-center shadow"
+              className="bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 text-white rounded-xl p-2.5 cursor-pointer transition shrink-0 flex items-center justify-center shadow"
             >
               <Send className="h-4 w-4" />
             </button>
@@ -674,19 +766,20 @@ export function AIChatbot({
         </div>
       )}
 
-      {/* Primary Float Launcher Toggle Button Bubble */}
+      {/* Launcher Bubble */}
       <button
         id="ai_chatbot_main_toggle"
+        type="button"
         onClick={() => setIsOpen(!isOpen)}
-        className="h-14 w-14 bg-indigo-600 hover:bg-indigo-700 hover:scale-105 active:scale-95 text-white rounded-full flex items-center justify-center shadow-lg transition-transform cursor-pointer shadow-indigo-600/25 relative group"
-        title={language === "ar" ? "اسأل المساعد الذكي" : "Ask Smart AI"}
+        className="h-14 w-14 bg-indigo-600 hover:bg-indigo-700 hover:scale-105 active:scale-95 text-white rounded-full flex items-center justify-center shadow-lg transition-transform cursor-pointer shadow-indigo-600/25 relative"
+        title={isAr ? "اسأل المساعد الذكي الشامل" : "Ask Smart AI"}
       >
         {isOpen ? (
           <X className="h-6 w-6" />
         ) : (
           <div className="relative">
             <MessageSquare className="h-6 w-6" />
-            <Sparkles className="h-3 w-3 text-amber-250 fill-amber-250 absolute -top-1.5 -right-1.5 animate-bounce" />
+            <Sparkles className="h-3 w-3 text-amber-300 fill-amber-300 absolute -top-1.5 -right-1.5 animate-bounce" />
           </div>
         )}
       </button>

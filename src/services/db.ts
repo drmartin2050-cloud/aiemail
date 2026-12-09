@@ -5,6 +5,54 @@
 
 import { Bookmark, EmailContact, Folder, Tag, ChatMessage, CategoryType, PriorityType, AIPrompt, ApiToken } from "../types";
 
+export const DEFAULT_SUPABASE_USER_ID = "default-user";
+
+export function normalizeHttpUrl(rawInput: string): string {
+  const trimmed = String(rawInput || "").trim();
+  if (!trimmed) return "";
+  if (/^https?:\/\//i.test(trimmed)) {
+    return trimmed;
+  }
+  return `https://${trimmed.replace(/^\/+/, "")}`;
+}
+
+export function buildFaviconForUrl(url: string): string | undefined {
+  try {
+    const normalized = normalizeHttpUrl(url);
+    if (!normalized) return undefined;
+    const parsed = new URL(normalized);
+    if (!parsed.hostname || !parsed.hostname.includes(".")) return undefined;
+    return `https://www.google.com/s2/favicons?domain=${parsed.hostname}&sz=128`;
+  } catch {
+    return undefined;
+  }
+}
+
+export function deriveReadableTitleFromUrl(rawUrl: string): string {
+  try {
+    const normalized = normalizeHttpUrl(rawUrl);
+    if (!normalized) return "";
+    const parsed = new URL(normalized);
+    const host = parsed.hostname.replace(/^www\./, "");
+    const brand = host.split(".")[0] || host;
+    const prettyBrand = brand.charAt(0).toUpperCase() + brand.slice(1);
+    const sub = parsed.pathname.replace(/^\/+|\/+$/g, "").split("/")[0];
+    return sub ? `${prettyBrand} (${sub})` : prettyBrand;
+  } catch {
+    return rawUrl.trim();
+  }
+}
+
+function safeParseArray<T>(raw: string | null): T[] | null {
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
 export function syncActiveGroqTokenCache(tokens: ApiToken[]) {
   try {
     const activeGroq = tokens.find((t) => t.provider === "groq" && t.isActive && t.tokenValue?.trim());
@@ -28,8 +76,8 @@ export function syncActiveGroqTokenCache(tokens: ApiToken[]) {
 export class LocalDB {
   static getPrompts(): Promise<AIPrompt[]> {
     return new Promise((resolve) => {
-      const data = localStorage.getItem("sm_ai_prompts");
-      if (!data) {
+      const parsed = safeParseArray<AIPrompt>(localStorage.getItem("sm_ai_prompts"));
+      if (parsed === null) {
         const seedP: AIPrompt[] = [
           {
             id: "seed-p-1",
@@ -38,7 +86,8 @@ export class LocalDB {
             categoryAr: "تطوير الويب",
             categoryEn: "Web Development",
             targetProvider: "groq",
-            promptText: "Act as an expert frontend engineer. Refactor the following React component code to make it highly modular, type-safe in TypeScript, styled with Tailwind CSS, and optimized to prevent redundant re-renders. Exclude third-party icon libraries other than lucide-react. Detail each chunk clearly.",
+            promptText:
+              "Act as an expert frontend engineer. Refactor the following React component code to make it highly modular, type-safe in TypeScript, styled with Tailwind CSS, and optimized to prevent redundant re-renders. Exclude third-party icon libraries other than lucide-react. Detail each chunk clearly.",
             createdAt: new Date().toISOString()
           },
           {
@@ -48,7 +97,8 @@ export class LocalDB {
             categoryAr: "تحليل البيانات",
             categoryEn: "Data Analytics",
             targetProvider: "groq",
-            promptText: "Analyze the attached content for critical business objectives, key technical metrics, risks, and recommended actions. Formulate the response as a clean, markdown-formatted table with clear, high-density professional insights suited for executive reporting.",
+            promptText:
+              "Analyze the attached content for critical business objectives, key technical metrics, risks, and recommended actions. Formulate the response as a clean, markdown-formatted table with clear, high-density professional insights suited for executive reporting.",
             createdAt: new Date().toISOString()
           },
           {
@@ -58,7 +108,8 @@ export class LocalDB {
             categoryAr: "التسويق والكتابة",
             categoryEn: "Marketing & Copywriting",
             targetProvider: "chatgpt",
-            promptText: "Draft highly compelling email copy targeting technical founders. The tone should be authoritative yet accessible. Frame our value proposition clearly around saving active development overhead and managing multi-user session tokens securely. Include 3 subject line options.",
+            promptText:
+              "Draft highly compelling email copy targeting technical founders. The tone should be authoritative yet accessible. Frame our value proposition clearly around saving active development overhead and managing multi-user session tokens securely. Include 3 subject line options.",
             createdAt: new Date().toISOString()
           },
           {
@@ -68,14 +119,15 @@ export class LocalDB {
             categoryAr: "خدمة العملاء",
             categoryEn: "Customer Support",
             targetProvider: "openai",
-            promptText: "Write a polite, structured, and technically accurate customer response template explaining domain token mismatches, recommending steps for clearing LocalStorage cookies and refreshing active dev-server configurations with a warm, expert tone.",
+            promptText:
+              "Write a polite, structured, and technically accurate customer response template explaining domain token mismatches, recommending steps for clearing LocalStorage cookies and refreshing active dev-server configurations with a warm, expert tone.",
             createdAt: new Date().toISOString()
           }
         ];
         localStorage.setItem("sm_ai_prompts", JSON.stringify(seedP));
         resolve(seedP);
       } else {
-        resolve(JSON.parse(data));
+        resolve(parsed);
       }
     });
   }
@@ -83,7 +135,7 @@ export class LocalDB {
   static async savePrompt(p: Omit<AIPrompt, "id" | "createdAt"> & { id?: string }): Promise<AIPrompt> {
     const list = await this.getPrompts();
     const id = p.id || "p-" + Math.random().toString(36).substring(2, 9);
-    const existing = list.find(x => x.id === id);
+    const existing = list.find((x) => x.id === id);
 
     const fresh: AIPrompt = {
       ...existing,
@@ -93,10 +145,10 @@ export class LocalDB {
     } as AIPrompt;
 
     if (existing) {
-      const idx = list.findIndex(x => x.id === id);
+      const idx = list.findIndex((x) => x.id === id);
       list[idx] = fresh;
     } else {
-      list.push(fresh);
+      list.unshift(fresh);
     }
 
     localStorage.setItem("sm_ai_prompts", JSON.stringify(list));
@@ -105,18 +157,18 @@ export class LocalDB {
 
   static async deletePrompt(id: string): Promise<void> {
     const list = await this.getPrompts();
-    const filtered = list.filter(x => x.id !== id);
+    const filtered = list.filter((x) => x.id !== id);
     localStorage.setItem("sm_ai_prompts", JSON.stringify(filtered));
   }
 
   static getBookmarks(): Promise<Bookmark[]> {
     return new Promise((resolve) => {
-      const data = localStorage.getItem("sm_bookmarks");
-      if (!data) {
+      const parsed = safeParseArray<Bookmark>(localStorage.getItem("sm_bookmarks"));
+      if (parsed === null) {
         const seedB: Bookmark[] = [
           {
             id: "seed-b-1",
-            userId: "default-user",
+            userId: DEFAULT_SUPABASE_USER_ID,
             url: "https://console.groq.com/docs/overview",
             title: "Groq Cloud Developer Console",
             description: "Ultra-fast GPT-OSS & Qwen free inference documentation and developer API key console.",
@@ -130,7 +182,7 @@ export class LocalDB {
           },
           {
             id: "seed-b-2",
-            userId: "default-user",
+            userId: DEFAULT_SUPABASE_USER_ID,
             url: "https://tailwindcss.com",
             title: "Tailwind CSS Documentation",
             description: "High performance responsive CSS utility classes engine reference manual.",
@@ -146,32 +198,25 @@ export class LocalDB {
         localStorage.setItem("sm_bookmarks", JSON.stringify(seedB));
         resolve(seedB);
       } else {
-        try {
-          const parsed: Bookmark[] = JSON.parse(data);
-          const cleaned = Array.isArray(parsed)
-            ? parsed.filter(
-                (b) => b?.id !== "seed-b-3" && b?.url !== "https://broken-link-example-dead.local"
-              )
-            : [];
-          if (Array.isArray(parsed) && cleaned.length !== parsed.length) {
-            localStorage.setItem("sm_bookmarks", JSON.stringify(cleaned));
-          }
-          resolve(cleaned);
-        } catch {
-          resolve([]);
+        const cleaned = parsed.filter(
+          (b) => b?.id !== "seed-b-3" && b?.url !== "https://broken-link-example-dead.local"
+        );
+        if (cleaned.length !== parsed.length) {
+          localStorage.setItem("sm_bookmarks", JSON.stringify(cleaned));
         }
+        resolve(cleaned);
       }
     });
   }
 
   static getEmails(): Promise<EmailContact[]> {
     return new Promise((resolve) => {
-      const data = localStorage.getItem("sm_emails");
-      if (!data) {
+      const parsed = safeParseArray<EmailContact>(localStorage.getItem("sm_emails"));
+      if (parsed === null) {
         const seedE: EmailContact[] = [
           {
             id: "seed-e-1",
-            userId: "default-user",
+            userId: DEFAULT_SUPABASE_USER_ID,
             email: "sundar@google.com",
             name: "Sundar Pichai",
             domain: "google.com",
@@ -190,7 +235,7 @@ export class LocalDB {
           },
           {
             id: "seed-e-2",
-            userId: "default-user",
+            userId: DEFAULT_SUPABASE_USER_ID,
             email: "temp-spam-box@yopmail.com",
             name: "Disposable Account Block",
             domain: "yopmail.com",
@@ -210,40 +255,59 @@ export class LocalDB {
         localStorage.setItem("sm_emails", JSON.stringify(seedE));
         resolve(seedE);
       } else {
-        resolve(JSON.parse(data));
+        resolve(parsed);
       }
     });
   }
 
   static getFolders(): Promise<Folder[]> {
     return new Promise((resolve) => {
-      const data = localStorage.getItem("sm_folders");
-      if (!data) {
+      const parsed = safeParseArray<Folder>(localStorage.getItem("sm_folders"));
+      if (parsed === null) {
         const seedF: Folder[] = [
-          { id: "folder-1", userId: "default-user", name: "المشاريع التقنية (Tech Projects)", parentId: null, type: "bookmark", createdAt: new Date().toISOString() },
-          { id: "folder-2", userId: "default-user", name: "جهات اتصال العمل (Work Contacts)", parentId: null, type: "email", createdAt: new Date().toISOString() }
+          {
+            id: "folder-1",
+            userId: DEFAULT_SUPABASE_USER_ID,
+            name: "المشاريع التقنية (Tech Projects)",
+            parentId: null,
+            type: "bookmark",
+            createdAt: new Date().toISOString()
+          },
+          {
+            id: "folder-2",
+            userId: DEFAULT_SUPABASE_USER_ID,
+            name: "جهات اتصال العمل (Work Contacts)",
+            parentId: null,
+            type: "email",
+            createdAt: new Date().toISOString()
+          }
         ];
         localStorage.setItem("sm_folders", JSON.stringify(seedF));
         resolve(seedF);
       } else {
-        resolve(JSON.parse(data));
+        resolve(
+          parsed.map((f) => ({
+            ...f,
+            type: f.type === "bookmark" || f.type === "email" || f.type === "all" ? f.type : "all"
+          }))
+        );
       }
     });
   }
 
   static getTags(): Promise<Tag[]> {
     return new Promise((resolve) => {
-      const data = localStorage.getItem("sm_tags");
-      if (!data) {
+      const parsed = safeParseArray<Tag>(localStorage.getItem("sm_tags"));
+      if (parsed === null) {
         const seedT: Tag[] = [
-          { id: "tag-1", userId: "default-user", name: "ai", color: "#6366f1" },
-          { id: "tag-2", userId: "default-user", name: "vip", color: "#f43f5e" },
-          { id: "tag-3", userId: "default-user", name: "learning", color: "#10b981" }
+          { id: "tag-1", userId: DEFAULT_SUPABASE_USER_ID, name: "ai", color: "#6366f1" },
+          { id: "tag-2", userId: DEFAULT_SUPABASE_USER_ID, name: "vip", color: "#f43f5e" },
+          { id: "tag-3", userId: DEFAULT_SUPABASE_USER_ID, name: "learning", color: "#10b981" }
         ];
         localStorage.setItem("sm_tags", JSON.stringify(seedT));
         resolve(seedT);
       } else {
-        resolve(JSON.parse(data));
+        resolve(parsed);
       }
     });
   }
@@ -252,21 +316,34 @@ export class LocalDB {
   static async saveBookmark(b: Omit<Bookmark, "id" | "createdAt" | "updatedAt"> & { id?: string }): Promise<Bookmark> {
     const list = await this.getBookmarks();
     const id = b.id || "b-" + Math.random().toString(36).substring(2, 9);
-    const existing = list.find(x => x.id === id);
+    const existing = list.find((x) => x.id === id);
+
+    const normalizedUrl = normalizeHttpUrl(b.url || existing?.url || "");
+    const safeTitle = (b.title || "").trim() || deriveReadableTitleFromUrl(normalizedUrl) || normalizedUrl;
+    const safeFavicon = b.faviconUrl || existing?.faviconUrl || buildFaviconForUrl(normalizedUrl);
 
     const fresh: Bookmark = {
       ...existing,
       ...b,
       id,
+      userId: b.userId || existing?.userId || DEFAULT_SUPABASE_USER_ID,
+      url: normalizedUrl,
+      title: safeTitle,
+      description: (b.description ?? existing?.description ?? "").trim(),
+      category: b.category || existing?.category || CategoryType.OTHER,
+      tags: Array.isArray(b.tags) ? b.tags : existing?.tags || [],
+      favorite: typeof b.favorite === "boolean" ? b.favorite : Boolean(existing?.favorite),
+      isBroken: typeof b.isBroken === "boolean" ? b.isBroken : Boolean(existing?.isBroken),
+      faviconUrl: safeFavicon,
       createdAt: existing?.createdAt || new Date().toISOString(),
       updatedAt: new Date().toISOString()
     } as Bookmark;
 
     if (existing) {
-      const idx = list.findIndex(x => x.id === id);
+      const idx = list.findIndex((x) => x.id === id);
       list[idx] = fresh;
     } else {
-      list.push(fresh);
+      list.unshift(fresh);
     }
 
     localStorage.setItem("sm_bookmarks", JSON.stringify(list));
@@ -276,32 +353,60 @@ export class LocalDB {
   static async saveEmail(e: Omit<EmailContact, "id" | "createdAt" | "updatedAt"> & { id?: string }): Promise<EmailContact> {
     const list = await this.getEmails();
     const id = e.id || "e-" + Math.random().toString(36).substring(2, 9);
-    const existing = list.find(x => x.id === id);
+    const existing = list.find((x) => x.id === id);
+    const normalizedEmail = String(e.email || existing?.email || "").trim().toLowerCase();
+    const derivedDomain = normalizedEmail.includes("@") ? normalizedEmail.split("@")[1] : e.domain || "example.com";
 
     const fresh: EmailContact = {
       ...existing,
       ...e,
       id,
+      userId: e.userId || existing?.userId || DEFAULT_SUPABASE_USER_ID,
+      email: normalizedEmail,
+      domain: e.domain || existing?.domain || derivedDomain,
+      category: e.category || existing?.category || CategoryType.OTHER,
+      tags: Array.isArray(e.tags) ? e.tags : existing?.tags || [],
+      priority: e.priority || existing?.priority || PriorityType.MEDIUM,
+      favorite: typeof e.favorite === "boolean" ? e.favorite : Boolean(existing?.favorite),
+      communicationCount: typeof e.communicationCount === "number" ? e.communicationCount : existing?.communicationCount || 0,
+      verified: typeof e.verified === "boolean" ? e.verified : Boolean(existing?.verified),
+      isDisposable: typeof e.isDisposable === "boolean" ? e.isDisposable : Boolean(existing?.isDisposable),
       createdAt: existing?.createdAt || new Date().toISOString(),
       updatedAt: new Date().toISOString()
     } as EmailContact;
 
     if (existing) {
-      const idx = list.findIndex(x => x.id === id);
+      const idx = list.findIndex((x) => x.id === id);
       list[idx] = fresh;
     } else {
-      list.push(fresh);
+      list.unshift(fresh);
     }
 
     localStorage.setItem("sm_emails", JSON.stringify(list));
     return fresh;
   }
 
-  static async saveFolder(f: Omit<Folder, "id" | "createdAt"> & { id?: string }): Promise<Folder> {
+  static async saveFolder(f: Omit<Folder, "id" | "createdAt"> & { id?: string; createdAt?: string }): Promise<Folder> {
     const list = await this.getFolders();
     const id = f.id || "f-" + Math.random().toString(36).substring(2, 9);
-    const fresh: Folder = { ...f, id, createdAt: new Date().toISOString() };
-    list.push(fresh);
+    const existingIdx = list.findIndex((x) => x.id === id);
+    const existing = existingIdx !== -1 ? list[existingIdx] : undefined;
+
+    const fresh: Folder = {
+      ...existing,
+      ...f,
+      id,
+      userId: f.userId || existing?.userId || DEFAULT_SUPABASE_USER_ID,
+      parentId: f.parentId ?? existing?.parentId ?? null,
+      type: f.type === "bookmark" || f.type === "email" || f.type === "all" ? f.type : existing?.type || "all",
+      createdAt: f.createdAt || existing?.createdAt || new Date().toISOString()
+    };
+
+    if (existingIdx !== -1) {
+      list[existingIdx] = fresh;
+    } else {
+      list.push(fresh);
+    }
     localStorage.setItem("sm_folders", JSON.stringify(list));
     return fresh;
   }
@@ -309,8 +414,22 @@ export class LocalDB {
   static async saveTag(t: Omit<Tag, "id"> & { id?: string }): Promise<Tag> {
     const list = await this.getTags();
     const id = t.id || "t-" + Math.random().toString(36).substring(2, 9);
-    const fresh: Tag = { ...t, id };
-    list.push(fresh);
+    const existingIdx = list.findIndex((x) => x.id === id);
+    const existing = existingIdx !== -1 ? list[existingIdx] : undefined;
+
+    const fresh: Tag = {
+      ...existing,
+      ...t,
+      id,
+      userId: t.userId || existing?.userId || DEFAULT_SUPABASE_USER_ID,
+      color: t.color || existing?.color || "#6366f1"
+    };
+
+    if (existingIdx !== -1) {
+      list[existingIdx] = fresh;
+    } else {
+      list.push(fresh);
+    }
     localStorage.setItem("sm_tags", JSON.stringify(list));
     return fresh;
   }
@@ -318,16 +437,16 @@ export class LocalDB {
   // --- SOFT & BATCH DELETE MECHANISMS ---
   static async deleteBookmark(id: string, permanent: boolean = false): Promise<void> {
     const list = await this.getBookmarks();
-    const target = list.find(x => x.id === id);
+    const target = list.find((x) => x.id === id);
     if (target) {
       if (!permanent) {
-        const trash: Bookmark[] = JSON.parse(localStorage.getItem("sm_trash_bookmarks") || "[]");
+        const trash = safeParseArray<Bookmark>(localStorage.getItem("sm_trash_bookmarks")) || [];
         if (!trash.some((x) => x.id === target.id)) {
           trash.push(target);
           localStorage.setItem("sm_trash_bookmarks", JSON.stringify(trash));
         }
       }
-      localStorage.setItem("sm_bookmarks", JSON.stringify(list.filter(x => x.id !== id)));
+      localStorage.setItem("sm_bookmarks", JSON.stringify(list.filter((x) => x.id !== id)));
     }
   }
 
@@ -339,7 +458,7 @@ export class LocalDB {
     if (toRemove.length === 0) return 0;
 
     if (!permanent) {
-      const trash: Bookmark[] = JSON.parse(localStorage.getItem("sm_trash_bookmarks") || "[]");
+      const trash = safeParseArray<Bookmark>(localStorage.getItem("sm_trash_bookmarks")) || [];
       const trashIds = new Set(trash.map((x) => x.id));
       for (const item of toRemove) {
         if (!trashIds.has(item.id)) {
@@ -357,72 +476,77 @@ export class LocalDB {
 
   static async deleteEmail(id: string): Promise<void> {
     const list = await this.getEmails();
-    const trash = JSON.parse(localStorage.getItem("sm_trash_emails") || "[]");
-    const target = list.find(x => x.id === id);
+    const trash = safeParseArray<EmailContact>(localStorage.getItem("sm_trash_emails")) || [];
+    const target = list.find((x) => x.id === id);
     if (target) {
-      if (!trash.some((x: EmailContact) => x.id === target.id)) {
+      if (!trash.some((x) => x.id === target.id)) {
         trash.push(target);
         localStorage.setItem("sm_trash_emails", JSON.stringify(trash));
       }
-      localStorage.setItem("sm_emails", JSON.stringify(list.filter(x => x.id !== id)));
+      localStorage.setItem("sm_emails", JSON.stringify(list.filter((x) => x.id !== id)));
     }
   }
 
   static async deleteFolder(id: string): Promise<void> {
     const list = await this.getFolders();
-    localStorage.setItem("sm_folders", JSON.stringify(list.filter(x => x.id !== id)));
+    localStorage.setItem("sm_folders", JSON.stringify(list.filter((x) => x.id !== id)));
+    // Clean up folderId references so no orphaned filter bindings remain
+    const bList = await this.getBookmarks();
+    const nextB = bList.map((b) => (b.folderId === id ? { ...b, folderId: undefined } : b));
+    localStorage.setItem("sm_bookmarks", JSON.stringify(nextB));
+    const eList = await this.getEmails();
+    const nextE = eList.map((e) => (e.folderId === id ? { ...e, folderId: undefined } : e));
+    localStorage.setItem("sm_emails", JSON.stringify(nextE));
   }
 
   static async deleteTag(id: string): Promise<void> {
     const list = await this.getTags();
-    localStorage.setItem("sm_tags", JSON.stringify(list.filter(x => x.id !== id)));
+    localStorage.setItem("sm_tags", JSON.stringify(list.filter((x) => x.id !== id)));
   }
 
   // --- RECONSTRUCTION RESTORE ---
   static async getTrash(): Promise<{ bookmarks: Bookmark[]; emails: EmailContact[] }> {
-    const rawBookmarks: Bookmark[] = JSON.parse(localStorage.getItem("sm_trash_bookmarks") || "[]");
-    const bookmarks = Array.isArray(rawBookmarks)
-      ? rawBookmarks.filter(
-          (b) => b?.id !== "seed-b-3" && b?.url !== "https://broken-link-example-dead.local"
-        )
-      : [];
-    if (Array.isArray(rawBookmarks) && bookmarks.length !== rawBookmarks.length) {
+    const rawBookmarks = safeParseArray<Bookmark>(localStorage.getItem("sm_trash_bookmarks")) || [];
+    const bookmarks = rawBookmarks.filter(
+      (b) => b?.id !== "seed-b-3" && b?.url !== "https://broken-link-example-dead.local"
+    );
+    if (bookmarks.length !== rawBookmarks.length) {
       localStorage.setItem("sm_trash_bookmarks", JSON.stringify(bookmarks));
     }
-    const emails = JSON.parse(localStorage.getItem("sm_trash_emails") || "[]");
+    const emails = safeParseArray<EmailContact>(localStorage.getItem("sm_trash_emails")) || [];
     return { bookmarks, emails };
   }
 
   static async restoreBookmark(id: string): Promise<void> {
-    const trash = JSON.parse(localStorage.getItem("sm_trash_bookmarks") || "[]");
+    const trash = safeParseArray<Bookmark>(localStorage.getItem("sm_trash_bookmarks")) || [];
     const list = await this.getBookmarks();
-    const target = trash.find((x: Bookmark) => x.id === id);
+    const target = trash.find((x) => x.id === id);
     if (target) {
       list.push(target);
       localStorage.setItem("sm_bookmarks", JSON.stringify(list));
-      localStorage.setItem("sm_trash_bookmarks", JSON.stringify(trash.filter((x: Bookmark) => x.id !== id)));
+      localStorage.setItem("sm_trash_bookmarks", JSON.stringify(trash.filter((x) => x.id !== id)));
     }
   }
 
   static async restoreEmail(id: string): Promise<void> {
-    const trash = JSON.parse(localStorage.getItem("sm_trash_emails") || "[]");
+    const trash = safeParseArray<EmailContact>(localStorage.getItem("sm_trash_emails")) || [];
     const list = await this.getEmails();
-    const target = trash.find((x: EmailContact) => x.id === id);
+    const target = trash.find((x) => x.id === id);
     if (target) {
       list.push(target);
       localStorage.setItem("sm_emails", JSON.stringify(list));
-      localStorage.setItem("sm_trash_emails", JSON.stringify(trash.filter((x: EmailContact) => x.id !== id)));
+      localStorage.setItem("sm_trash_emails", JSON.stringify(trash.filter((x) => x.id !== id)));
     }
   }
 
   static async permDeleteBookmark(id: string): Promise<void> {
-    const trash = JSON.parse(localStorage.getItem("sm_trash_bookmarks") || "[]");
-    localStorage.setItem("sm_trash_bookmarks", JSON.stringify(trash.filter((x: Bookmark) => x.id !== id)));
+    const trash = safeParseArray<Bookmark>(localStorage.getItem("sm_trash_bookmarks")) || [];
+    localStorage.setItem("sm_trash_bookmarks", JSON.stringify(trash.filter((x) => x.id !== id)));
   }
 
   static async permDeleteEmail(id: string): Promise<void> {
-    const trash = JSON.parse(localStorage.getItem("sm_trash_emails") || "[]");
-    localStorage.setItem("sm_trash_emails", JSON.stringify(trash.filter((x: EmailContact) => x.id !== id)));
+    const trash = safeParseArray<EmailContact>(localStorage.getItem("sm_trash_emails")) || [];
+    localStorage.setItem("sm_trash_emails", JSON.stringify(trash.filter((x) => x.id !== id)));
   }
 
   static async clearAllTrash(): Promise<void> {
@@ -433,8 +557,7 @@ export class LocalDB {
   // --- CHAT LOG PERSISTENCE ---
   static getChatMessages(): Promise<ChatMessage[]> {
     return new Promise((resolve) => {
-      const data = localStorage.getItem("sm_chat_logs");
-      resolve(data ? JSON.parse(data) : []);
+      resolve(safeParseArray<ChatMessage>(localStorage.getItem("sm_chat_logs")) || []);
     });
   }
 
@@ -458,15 +581,9 @@ export class LocalDB {
   // --- API TOKENS VAULT ---
   static getTokens(): Promise<ApiToken[]> {
     return new Promise((resolve) => {
-      try {
-        const data = localStorage.getItem("sm_api_tokens");
-        const parsed = data ? JSON.parse(data) : [];
-        const list = Array.isArray(parsed) ? parsed : [];
-        syncActiveGroqTokenCache(list);
-        resolve(list);
-      } catch {
-        resolve([]);
-      }
+      const list = safeParseArray<ApiToken>(localStorage.getItem("sm_api_tokens")) || [];
+      syncActiveGroqTokenCache(list);
+      resolve(list);
     });
   }
 
@@ -477,7 +594,6 @@ export class LocalDB {
     const id = t.id || "tok-" + Math.random().toString(36).substring(2, 10);
     const existing = list.find((x) => x.id === id);
 
-    // If activating a Groq token, deactivate other Groq tokens automatically
     let updatedList = list;
     if (t.provider === "groq" && t.isActive) {
       updatedList = list.map((item) =>
@@ -489,7 +605,7 @@ export class LocalDB {
       ...existing,
       ...t,
       id,
-      userId: t.userId || "default-user",
+      userId: t.userId || existing?.userId || DEFAULT_SUPABASE_USER_ID,
       createdAt: existing?.createdAt || new Date().toISOString(),
       updatedAt: new Date().toISOString()
     };

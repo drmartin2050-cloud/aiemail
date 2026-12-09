@@ -631,7 +631,18 @@ app.post("/api/gemini/natural-search", handleNaturalSearch);
 // API ROUTE 4: CONVERSATIONAL ASSISTANT (GROQ CHAT)
 // ==========================================
 async function handleAiChat(req: Request, res: Response): Promise<void> {
-  const { messages, bookmarks = [], emails = [], language, model = "auto" } = req.body || {};
+  const {
+    messages,
+    bookmarks = [],
+    emails = [],
+    folders = [],
+    tags = [],
+    prompts = [],
+    tokens = [],
+    language,
+    model = "auto",
+    systemPromptOverride
+  } = req.body || {};
   if (!messages || !Array.isArray(messages) || messages.length === 0) {
     res.status(400).json({ error: "Missing transcript history" });
     return;
@@ -650,49 +661,57 @@ async function handleAiChat(req: Request, res: Response): Promise<void> {
 
   try {
     const bSummary = bookmarks
-      .map((b: any) => `- ${b.title || "Untitled"}: URL: ${b.url}, Cat: ${b.category}, Tags: ${(b.tags || []).join(",")}, Fav: ${b.favorite}, Broken: ${Boolean(b.isBroken)}, ID: ${b.id}`)
+      .map((b: any) => `- ${b.title || "Untitled"}: URL: ${b.url}, Cat: ${b.category}, FolderId: ${b.folderId || "none"}, Tags: ${(b.tags || []).join(",")}, Fav: ${b.favorite}, Broken: ${Boolean(b.isBroken)}, ID: ${b.id}`)
       .join("\n");
     const eSummary = emails
-      .map((e: any) => `- ${e.name || "NoName"}: Mail: ${e.email}, Comp: ${e.company || "None"}, Priority: ${e.priority}, ID: ${e.id}`)
+      .map((e: any) => `- ${e.name || "NoName"}: Mail: ${e.email}, Comp: ${e.company || "None"}, FolderId: ${e.folderId || "none"}, Priority: ${e.priority}, ID: ${e.id}`)
       .join("\n");
+    const fSummary = Array.isArray(folders)
+      ? folders.map((f: any) => `- ${f.name} (ID: ${f.id}, Type: ${f.type})`).join("\n")
+      : "";
+    const tSummary = Array.isArray(tags) ? tags.map((tg: any) => `${tg.name} (${tg.id})`).join(", ") : "";
+    const pSummary = Array.isArray(prompts)
+      ? prompts.map((pr: any) => `- ${pr.titleAr || pr.titleEn} (ID: ${pr.id})`).join("\n")
+      : "";
+    const tokSummary = Array.isArray(tokens)
+      ? tokens.map((tk: any) => `- ${tk.name} [${tk.provider}] active=${Boolean(tk.isActive)} (ID: ${tk.id})`).join("\n")
+      : "";
 
-    const systemInstruction = `You are a helpful full-stack bookmarks & email portfolio supervisor powered by ${modelLabel}.
-The primary language is ${language === "ar" ? "Arabic (العربية)" : "English"}. Respond in this language clearly.${conciseMode ? " Keep responses extra brief (1-2 sentences)." : ""}
-
+    const baseDirective =
+      typeof systemPromptOverride === "string" && systemPromptOverride.trim()
+        ? systemPromptOverride.trim()
+        : `You are a full-capability Smart Workspace AI Controller powered by ${modelLabel}.
 You MUST output STRICT valid JSON matching this schema:
 {
   "text": "Confirmation or response message to the user in ${language === "ar" ? "Arabic" : "English"}",
-  "action": "save-bookmark" | "save-email" | "merge-duplicates" | "delete-broken-links" | "audit-links" | "none",
+  "action": "save-bookmark" | "save-email" | "save-token" | "create-folder" | "create-tag" | "save-prompt" | "delete-bookmark" | "delete-email" | "move-to-folder" | "search-workspace" | "merge-duplicates" | "delete-broken-links" | "audit-links" | "navigate" | "none",
   "payload": <object or null>
 }
+ACTION PAYLOADS:
+- save-bookmark: { "url": "https://...", "title": "...", "description": "...", "category": "WORK"|"STUDY"|"TECH"|"ENTERTAINMENT"|"OTHER", "tags": ["..."], "folderName": "optional" }
+- save-email: { "email": "...", "name": "...", "domain": "...", "company": "...", "category": "WORK"|"STUDY"|"TECH"|"ENTERTAINMENT"|"OTHER", "tags": ["..."], "notes": "..." }
+- save-token: { "name": "...", "provider": "groq"|"openai"|"anthropic"|"huggingface"|"github"|"firebase"|"supabase"|"custom", "tokenValue": "...", "baseUrl": "optional", "model": "optional", "isActive": true }
+- create-folder: { "name": "...", "type": "bookmark"|"email"|"all" }
+- create-tag: { "name": "...", "color": "#6366f1" }
+- save-prompt: { "titleAr": "...", "titleEn": "...", "promptText": "...", "targetProvider": "groq", "categoryAr": "...", "categoryEn": "..." }
+- delete-bookmark: { "id": "optional", "url": "optional", "title": "optional", "permanent": false }
+- delete-email: { "id": "optional", "email": "optional" }
+- move-to-folder: { "itemType": "bookmark"|"email", "itemId": "optional", "query": "optional title/url/email", "folderId": "optional", "folderName": "optional" }
+- search-workspace: { "query": "...", "bookmarkIds": ["..."], "emailIds": ["..."], "navigateTo": "optional bookmarks|emails|tokens|prompts|supabase_explorer|code_studio" }
+- merge-duplicates: null
+- delete-broken-links: { "permanent": false }
+- audit-links: null
+- navigate: { "section": "dashboard|bookmarks|register_bookmark|emails|tokens|prompts|data_hub|supabase_explorer|code_studio|appearance|settings|analytics|n8n|trash" }`;
 
-SPECIFICATIONS FOR ACTIONS:
-1. For "save-bookmark":
-   {
-     "url": "full absolute url including https:// if omitted",
-     "title": "Short title for the site",
-     "description": "1-sentence summary of the site",
-     "category": "WORK" | "STUDY" | "TECH" | "ENTERTAINMENT" | "OTHER",
-     "tags": ["keyword1", "keyword2"]
-   }
-
-2. For "save-email":
-   {
-     "email": "validated email",
-     "name": "Person name or friendly alias",
-     "domain": "email domain",
-     "company": "inferred company or empty string",
-     "category": "WORK" | "STUDY" | "TECH" | "ENTERTAINMENT" | "OTHER",
-     "tags": ["tag1", "tag2"]
-   }
-
-3. For "merge-duplicates": set "payload" to null.
-4. For "delete-broken-links": when user asks to delete/clean broken or dead links (امسح الروابط المكسورة / احذف الروابط البايظة / نظف الروابط المعطلة), set "payload" to { "permanent": false } (or { "permanent": true } if they ask for permanent deletion).
-5. For "audit-links": when user asks to check/scan/audit links for broken ones (افحص الروابط / شوف الروابط المكسورة), set "payload" to null.
-6. For standard Q&A: set "action" to "none" and "payload" to null.
+    const systemInstruction = `${baseDirective}
+The primary language is ${language === "ar" ? "Arabic (العربية)" : "English"}. Respond in this language clearly.${conciseMode ? " Keep responses extra brief." : ""}
 
 BOOKMARKS DATASET:\n${bSummary || "No active bookmarks recorded yet."}
 CONTACTS DATASET:\n${eSummary || "No contacts saved yet."}
+FOLDERS DATASET:\n${fSummary || "None"}
+TAGS: ${tSummary || "None"}
+PROMPTS:\n${pSummary || "None"}
+TOKENS:\n${tokSummary || "None"}
 
 Always return strictly valid JSON.`;
 
