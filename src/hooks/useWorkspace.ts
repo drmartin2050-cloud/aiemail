@@ -69,21 +69,24 @@ export function useWorkspace() {
     lastSyncAt: null
   });
 
+  const tokensRef = useRef<ApiToken[]>(tokens);
+  tokensRef.current = tokens;
+
+  const supabaseStateRef = useRef<SupabaseWorkspaceState>(supabaseState);
+  supabaseStateRef.current = supabaseState;
+
   const effectiveUserId = user?.uid || DEFAULT_SUPABASE_USER_ID;
 
-  const getSupabaseCreds = useCallback(
-    (overrideTokens?: ApiToken[]) => {
-      const list = overrideTokens || tokens;
-      const activeSb =
-        list.find((t) => t.provider === "supabase" && t.isActive && t.baseUrl && t.tokenValue) ||
-        list.find((t) => t.provider === "supabase" && t.baseUrl && t.tokenValue);
-      return {
-        supabaseUrl: activeSb?.baseUrl?.trim() || "",
-        supabaseKey: activeSb?.tokenValue?.trim() || ""
-      };
-    },
-    [tokens]
-  );
+  const getSupabaseCreds = useCallback((overrideTokens?: ApiToken[]) => {
+    const list = overrideTokens || tokensRef.current;
+    const activeSb =
+      list.find((t) => t.provider === "supabase" && t.isActive && t.baseUrl && t.tokenValue) ||
+      list.find((t) => t.provider === "supabase" && t.baseUrl && t.tokenValue);
+    return {
+      supabaseUrl: activeSb?.baseUrl?.trim() || "",
+      supabaseKey: activeSb?.tokenValue?.trim() || ""
+    };
+  }, []);
 
   const buildSupabaseHeaders = useCallback(
     (overrideTokens?: ApiToken[]): Record<string, string> => {
@@ -153,7 +156,8 @@ export function useWorkspace() {
     ) => {
       try {
         const { supabaseUrl, supabaseKey } = getSupabaseCreds();
-        if (!supabaseUrl && !supabaseState.connected && !supabaseState.configured) {
+        const currSb = supabaseStateRef.current;
+        if (!supabaseUrl && !currSb.connected && !currSb.configured) {
           return;
         }
         await trackedFetch(
@@ -179,14 +183,15 @@ export function useWorkspace() {
         // Non-blocking background sync
       }
     },
-    [effectiveUserId, getSupabaseCreds, buildSupabaseHeaders, supabaseState.connected, supabaseState.configured]
+    [effectiveUserId, getSupabaseCreds, buildSupabaseHeaders]
   );
 
   const deleteRowFromSupabase = useCallback(
     async (table: "bookmarks" | "emails" | "folders" | "tags" | "prompts" | "tokens", id: string) => {
       try {
         const { supabaseUrl, supabaseKey } = getSupabaseCreds();
-        if (!supabaseUrl && !supabaseState.connected && !supabaseState.configured) {
+        const currSb = supabaseStateRef.current;
+        if (!supabaseUrl && !currSb.connected && !currSb.configured) {
           return;
         }
         await trackedFetch(
@@ -212,7 +217,7 @@ export function useWorkspace() {
         // Non-blocking background sync
       }
     },
-    [effectiveUserId, getSupabaseCreds, buildSupabaseHeaders, supabaseState.connected, supabaseState.configured]
+    [effectiveUserId, getSupabaseCreds, buildSupabaseHeaders]
   );
 
   const refreshTrashOnly = useCallback(async () => {
@@ -253,11 +258,16 @@ export function useWorkspace() {
 
   // Firestore / Local Listeners
   useEffect(() => {
+    let active = true;
     if (!user) {
       refreshLocalOnly().then((loadedTokens) => {
-        refreshSupabaseStatus(loadedTokens).catch(() => {});
+        if (active) {
+          refreshSupabaseStatus(loadedTokens).catch(() => {});
+        }
       });
-      return;
+      return () => {
+        active = false;
+      };
     }
 
     setLoading(true);

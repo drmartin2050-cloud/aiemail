@@ -104,12 +104,17 @@ export function SupabaseExplorerPage({
     }
   }, [savedSbToken, sbUrlInput, sbKeyInput]);
 
+  const sbUrlRef = React.useRef(sbUrlInput);
+  sbUrlRef.current = sbUrlInput;
+  const sbKeyRef = React.useRef(sbKeyInput);
+  sbKeyRef.current = sbKeyInput;
+
   const buildHeaders = useCallback((): Record<string, string> => {
     const h: Record<string, string> = { "Content-Type": "application/json" };
-    if (sbUrlInput.trim()) h["x-supabase-url"] = sbUrlInput.trim();
-    if (sbKeyInput.trim()) h["x-supabase-key"] = sbKeyInput.trim();
+    if (sbUrlRef.current.trim()) h["x-supabase-url"] = sbUrlRef.current.trim();
+    if (sbKeyRef.current.trim()) h["x-supabase-key"] = sbKeyRef.current.trim();
     return h;
-  }, [sbUrlInput, sbKeyInput]);
+  }, []);
 
   const fetchLiveSupabaseRows = useCallback(async () => {
     setLoadingRows(true);
@@ -123,8 +128,8 @@ export function SupabaseExplorerPage({
           body: JSON.stringify({
             userId: effectiveUserId,
             allUsers,
-            supabaseUrl: sbUrlInput.trim() || undefined,
-            supabaseKey: sbKeyInput.trim() || undefined
+            supabaseUrl: sbUrlRef.current.trim() || undefined,
+            supabaseKey: sbKeyRef.current.trim() || undefined
           })
         },
         "storage"
@@ -156,7 +161,7 @@ export function SupabaseExplorerPage({
     } finally {
       setLoadingRows(false);
     }
-  }, [effectiveUserId, allUsers, sbUrlInput, sbKeyInput, buildHeaders, onRefreshStatus, isAr]);
+  }, [effectiveUserId, allUsers, buildHeaders, onRefreshStatus, isAr]);
 
   useEffect(() => {
     fetchLiveSupabaseRows();
