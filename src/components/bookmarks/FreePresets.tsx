@@ -4,6 +4,7 @@
  */
 
 import React, { useState, useEffect, useMemo } from "react";
+import * as XLSX from "xlsx";
 import { useLanguage } from "../../contexts/LanguageContext";
 import { useFirebase } from "../../contexts/FirebaseContext";
 import { loadTempMailVault } from "../../services/tempMail";
@@ -623,14 +624,26 @@ export function FreePresets({ bookmarks, onAddPresetBookmark }: FreePresetsProps
   };
 
   // --- Dynamic File Loader Import ---
-  const handleFileImportInputClose = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleFileImportInputClose = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = "";
     if (!file) return;
 
-    const fileReader = new FileReader();
-    fileReader.onload = (event) => {
-      const content = event.target?.result as string;
-      if (!content) return;
+    try {
+      let content = "";
+      const lower = file.name.toLowerCase();
+      if (lower.endsWith(".xlsx") || lower.endsWith(".xls") || lower.endsWith(".ods")) {
+        const buffer = await file.arrayBuffer();
+        const workbook = XLSX.read(buffer, { type: "array" });
+        content = workbook.SheetNames.map((sName) => XLSX.utils.sheet_to_csv(workbook.Sheets[sName])).join("\n");
+      } else {
+        content = await file.text();
+      }
+
+      if (!content) {
+        triggerToast(isAr ? "الملف فارغ أو تعذر قراءته!" : "The selected file is empty or unreadable!");
+        return;
+      }
 
       const emailFilterRegex = /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g;
       const parsedFromFile = content.match(emailFilterRegex) || [];
@@ -640,8 +653,8 @@ export function FreePresets({ bookmarks, onAddPresetBookmark }: FreePresetsProps
         return;
       }
 
-      const parsedCleanList = Array.from(new Set(parsedFromFile.map(mail => mail.toLowerCase())));
-      const uniqueNewList = parsedCleanList.filter(email => !savedEmails.includes(email));
+      const parsedCleanList = Array.from(new Set(parsedFromFile.map((mail) => mail.toLowerCase())));
+      const uniqueNewList = parsedCleanList.filter((email) => !savedEmails.includes(email));
 
       if (uniqueNewList.length === 0) {
         triggerToast(isAr ? "كل العناوين الموجودة بالملف مسجلة بالفعل!" : "All emails found inside the file are already registered!");
@@ -653,12 +666,13 @@ export function FreePresets({ bookmarks, onAddPresetBookmark }: FreePresetsProps
       localStorage.setItem("sm_sso_emails_list", JSON.stringify(compiledArray));
 
       triggerToast(
-        isAr 
-          ? `📂 تم استيراد ${uniqueNewList.length} حساب جديد بنجاح من الملف المرفق!` 
+        isAr
+          ? `📂 تم استيراد ${uniqueNewList.length} حساب جديد بنجاح من الملف المرفق!`
           : `📂 Integrated ${uniqueNewList.length} new channels successfully from backup file!`
       );
-    };
-    fileReader.readAsText(file);
+    } catch {
+      triggerToast(isAr ? "تعذر قراءة الملف المرفق." : "Could not read the uploaded file.");
+    }
   };
 
   // --- Wipe Registry Completely (inline two-step confirmation) ---
@@ -899,7 +913,7 @@ export function FreePresets({ bookmarks, onAddPresetBookmark }: FreePresetsProps
               <span className="hidden sm:inline">{isAr ? "رفع نسخة" : "Upload TxT"}</span>
               <input 
                 type="file" 
-                accept=".txt,.csv" 
+                accept=".txt,.csv,.xlsx,.xls,.json,.eml,.vcf" 
                 className="hidden" 
                 onChange={handleFileImportInputClose}
               />

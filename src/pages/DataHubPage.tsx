@@ -1128,7 +1128,7 @@ export function DataHubPage({
             <input
               id="input_data_hub_upload"
               type="file"
-              accept=".xlsx,.xls,.csv,.json"
+              accept=".xlsx,.xls,.ods,.csv,.tsv,.txt,.eml,.vcf,.json"
               onChange={handleUploadInputChange}
               className="absolute inset-0 opacity-0 w-full h-full cursor-pointer"
             />

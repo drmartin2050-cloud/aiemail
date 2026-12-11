@@ -91,10 +91,17 @@ export interface AIPrompt {
 
 export type ApiTokenProvider =
   | "groq"
-  | "openai"
-  | "anthropic"
+  | "openrouter"
   | "huggingface"
   | "github"
+  | "cerebras"
+  | "sambanova"
+  | "mistral"
+  | "together"
+  | "deepseek"
+  | "cohere"
+  | "openai"
+  | "anthropic"
   | "firebase"
   | "supabase"
   | "custom";

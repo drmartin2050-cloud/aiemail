@@ -11,11 +11,28 @@ import net from "net";
 import { createServer as createViteServer } from "vite";
 import * as dotenv from "dotenv";
 import { createClient } from "@supabase/supabase-js";
+import { GoogleGenAI } from "@google/genai";
 
 dotenv.config();
 
 const app = express();
-app.use(express.json({ limit: "10mb" }));
+app.use(express.json({ limit: "25mb" }));
+
+const SERVER_GEMINI_KEY = (process.env.GEMINI_API_KEY || "").trim();
+const geminiAi = SERVER_GEMINI_KEY
+  ? new GoogleGenAI({
+      apiKey: SERVER_GEMINI_KEY,
+      httpOptions: { headers: { "User-Agent": "aistudio-build" } }
+    })
+  : null;
+
+const ttsAi = SERVER_GEMINI_KEY
+  ? new GoogleGenAI({
+      apiKey: SERVER_GEMINI_KEY,
+      apiVersion: "v1beta",
+      httpOptions: { headers: { "User-Agent": "aistudio-build" } }
+    })
+  : null;
 
 const PORT = Number(process.env.PORT) || 3000;
 
@@ -48,6 +65,176 @@ function resolveGroqKey(req: Request): string {
     return headerKey;
   }
   return SERVER_GROQ_KEY;
+}
+
+interface ProviderPreset {
+  baseUrl: string;
+  defaultModel: string;
+  freeModels: string[];
+}
+
+const UNIVERSAL_PROVIDER_PRESETS: Record<string, ProviderPreset> = {
+  groq: {
+    baseUrl: "https://api.groq.com/openai/v1",
+    defaultModel: DEFAULT_GROQ_MODEL,
+    freeModels: GROQ_FREE_FALLBACK_MODELS
+  },
+  openrouter: {
+    baseUrl: "https://openrouter.ai/api/v1",
+    defaultModel: "meta-llama/llama-3.3-70b-instruct:free",
+    freeModels: [
+      "meta-llama/llama-3.3-70b-instruct:free",
+      "google/gemma-3-27b-it:free",
+      "qwen/qwen3-coder:free",
+      "deepseek/deepseek-r1-0528:free"
+    ]
+  },
+  huggingface: {
+    baseUrl: "https://router.huggingface.co/v1",
+    defaultModel: "Qwen/Qwen2.5-72B-Instruct",
+    freeModels: [
+      "Qwen/Qwen2.5-72B-Instruct",
+      "meta-llama/Llama-3.3-70B-Instruct",
+      "mistralai/Mistral-7B-Instruct-v0.3"
+    ]
+  },
+  github: {
+    baseUrl: "https://models.inference.ai.azure.com",
+    defaultModel: "gpt-4o-mini",
+    freeModels: ["gpt-4o-mini", "gpt-4o", "Meta-Llama-3.1-70B-Instruct", "Mistral-small"]
+  },
+  cerebras: {
+    baseUrl: "https://api.cerebras.ai/v1",
+    defaultModel: "llama-3.3-70b",
+    freeModels: ["llama-3.3-70b", "llama3.1-8b", "qwen-3-32b"]
+  },
+  sambanova: {
+    baseUrl: "https://api.sambanova.ai/v1",
+    defaultModel: "Meta-Llama-3.3-70B-Instruct",
+    freeModels: ["Meta-Llama-3.3-70B-Instruct", "DeepSeek-R1-Distill-Llama-70B", "Qwen2.5-72B-Instruct"]
+  },
+  mistral: {
+    baseUrl: "https://api.mistral.ai/v1",
+    defaultModel: "mistral-small-latest",
+    freeModels: ["mistral-small-latest", "open-mistral-nemo"]
+  },
+  together: {
+    baseUrl: "https://api.together.xyz/v1",
+    defaultModel: "meta-llama/Llama-3.3-70B-Instruct-Turbo-Free",
+    freeModels: [
+      "meta-llama/Llama-3.3-70B-Instruct-Turbo-Free",
+      "deepseek-ai/DeepSeek-R1-Distill-Llama-70B-free"
+    ]
+  },
+  deepseek: {
+    baseUrl: "https://api.deepseek.com/v1",
+    defaultModel: "deepseek-chat",
+    freeModels: ["deepseek-chat", "deepseek-reasoner"]
+  },
+  cohere: {
+    baseUrl: "https://api.cohere.ai/compatibility/v1",
+    defaultModel: "command-r-plus",
+    freeModels: ["command-r-plus", "command-r"]
+  },
+  openai: {
+    baseUrl: "https://api.openai.com/v1",
+    defaultModel: "gpt-4o-mini",
+    freeModels: ["gpt-4o-mini", "gpt-4o"]
+  },
+  anthropic: {
+    baseUrl: "https://api.anthropic.com/v1",
+    defaultModel: "claude-3-5-haiku-latest",
+    freeModels: ["claude-3-5-haiku-latest", "claude-3-5-sonnet-latest"]
+  },
+  custom: {
+    baseUrl: "",
+    defaultModel: "gpt-4o-mini",
+    freeModels: []
+  }
+};
+
+function inferProviderFromKeyPrefix(key: string): string | null {
+  const k = key.trim();
+  if (!k) return null;
+  if (k.startsWith("gsk_")) return "groq";
+  if (k.startsWith("sk-or-")) return "openrouter";
+  if (k.startsWith("hf_")) return "huggingface";
+  if (k.startsWith("github_pat_") || k.startsWith("ghp_")) return "github";
+  if (k.startsWith("csk-")) return "cerebras";
+  if (k.startsWith("sk-ant-")) return "anthropic";
+  if (k.startsWith("sk-")) return "openai";
+  return null;
+}
+
+interface ActiveAiConfig {
+  provider: string;
+  apiKey: string;
+  baseUrl: string;
+  model: string;
+  source: "header-universal" | "header-groq" | "env-groq" | "none";
+}
+
+function resolveActiveAiConfig(req: Request, requestedModel?: string): ActiveAiConfig {
+  const hdrAiKey = (req.header("x-ai-api-key") || "").trim();
+  const hdrProvider = (req.header("x-ai-provider") || "").trim().toLowerCase();
+  const hdrBaseUrl = (req.header("x-ai-base-url") || "").trim();
+  const hdrModel = (req.header("x-ai-model") || "").trim();
+  const groqHdrKey = (req.header("x-groq-api-key") || "").trim();
+  const groqHdrModel = (req.header("x-groq-model") || "").trim();
+
+  const reqModelTrim = String(requestedModel || "").trim();
+  const explicitGroqShortcut =
+    reqModelTrim === "gpt-oss-120b" ||
+    reqModelTrim === "gpt-oss-20b" ||
+    reqModelTrim === "qwen3" ||
+    reqModelTrim === "allam-2-7b" ||
+    reqModelTrim === "groq-8b";
+
+  if (explicitGroqShortcut && (groqHdrKey || SERVER_GROQ_KEY)) {
+    return {
+      provider: "groq",
+      apiKey: groqHdrKey && groqHdrKey !== "MY_GROQ_API_KEY" ? groqHdrKey : SERVER_GROQ_KEY,
+      baseUrl: UNIVERSAL_PROVIDER_PRESETS.groq.baseUrl,
+      model: resolveGroqModel(reqModelTrim, groqHdrModel),
+      source: groqHdrKey ? "header-groq" : "env-groq"
+    };
+  }
+
+  if (hdrAiKey && hdrAiKey !== "MY_GROQ_API_KEY") {
+    const provider = hdrProvider || inferProviderFromKeyPrefix(hdrAiKey) || (hdrBaseUrl ? "custom" : "groq");
+    const preset = UNIVERSAL_PROVIDER_PRESETS[provider] || UNIVERSAL_PROVIDER_PRESETS.custom;
+    const baseUrl = (hdrBaseUrl || preset.baseUrl).replace(/\/+$/, "");
+    const model =
+      reqModelTrim && reqModelTrim !== "auto" && reqModelTrim !== "active-vault"
+        ? reqModelTrim
+        : hdrModel || preset.defaultModel;
+    return {
+      provider,
+      apiKey: hdrAiKey,
+      baseUrl,
+      model,
+      source: "header-universal"
+    };
+  }
+
+  const groqKey = resolveGroqKey(req);
+  if (groqKey) {
+    return {
+      provider: "groq",
+      apiKey: groqKey,
+      baseUrl: UNIVERSAL_PROVIDER_PRESETS.groq.baseUrl,
+      model: resolveGroqModel(reqModelTrim, groqHdrModel),
+      source: groqHdrKey ? "header-groq" : "env-groq"
+    };
+  }
+
+  return {
+    provider: "none",
+    apiKey: "",
+    baseUrl: "",
+    model: "",
+    source: "none"
+  };
 }
 
 function isNonChatGroqModel(modelId: string): boolean {
@@ -286,6 +473,228 @@ async function callGroqChat(opts: {
   return content;
 }
 
+async function singleOpenAiCompatibleChat(opts: {
+  endpointUrl: string;
+  apiKey: string;
+  model: string;
+  provider: string;
+  messages: { role: "system" | "user" | "assistant"; content: string }[];
+  jsonMode?: boolean;
+  temperature?: number;
+  maxTokens?: number;
+}): Promise<string> {
+  const safeUrl = await assertSafeExternalUrl(opts.endpointUrl);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 25000);
+  try {
+    const headers: Record<string, string> = {
+      Authorization: `Bearer ${opts.apiKey}`,
+      "Content-Type": "application/json",
+      "User-Agent": "SmartWorkspaceUniversalAI/1.0"
+    };
+    if (opts.provider === "openrouter") {
+      headers["HTTP-Referer"] = "https://smart-workspace.local";
+      headers["X-Title"] = "Smart Bookmark & Email Manager";
+    }
+
+    const body: Record<string, any> = {
+      model: opts.model,
+      messages: opts.messages,
+      temperature: opts.temperature ?? 0.25,
+      max_tokens: opts.maxTokens ?? 1600
+    };
+    if (opts.jsonMode) {
+      body.response_format = { type: "json_object" };
+    }
+
+    const resp = await fetch(safeUrl.toString(), {
+      method: "POST",
+      signal: controller.signal,
+      headers,
+      body: JSON.stringify(body)
+    });
+    const data: any = await resp.json().catch(() => ({}));
+    if (!resp.ok) {
+      const errMsg = data?.error?.message || data?.message || `AI API HTTP ${resp.status}`;
+      const error = new Error(errMsg) as Error & { statusCode?: number };
+      error.statusCode = resp.status;
+      throw error;
+    }
+    return String(data?.choices?.[0]?.message?.content || "");
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function callUniversalAiChat(opts: {
+  config: ActiveAiConfig;
+  messages: { role: "system" | "user" | "assistant"; content: string }[];
+  jsonMode?: boolean;
+  temperature?: number;
+  maxTokens?: number;
+}): Promise<{ content: string; modelUsed: string }> {
+  const { config } = opts;
+  if (!config.apiKey) {
+    throw new Error("No external AI API key configured");
+  }
+
+  if (config.provider === "groq" && (!config.baseUrl || config.baseUrl === UNIVERSAL_PROVIDER_PRESETS.groq.baseUrl)) {
+    return callGroqChatWithMeta({
+      apiKey: config.apiKey,
+      model: config.model,
+      messages: opts.messages,
+      jsonMode: opts.jsonMode,
+      temperature: opts.temperature,
+      maxTokens: opts.maxTokens
+    });
+  }
+
+  if (config.provider === "anthropic") {
+    const safeUrl = await assertSafeExternalUrl(
+      config.baseUrl ? `${config.baseUrl.replace(/\/+$/, "")}/messages` : "https://api.anthropic.com/v1/messages"
+    );
+    const systemMsg = opts.messages
+      .filter((m) => m.role === "system")
+      .map((m) => m.content)
+      .join("\n\n");
+    const convMessages = opts.messages
+      .filter((m) => m.role !== "system")
+      .map((m) => ({ role: m.role === "user" ? "user" : "assistant", content: m.content }));
+
+    const resp = await fetch(safeUrl.toString(), {
+      method: "POST",
+      signal: AbortSignal.timeout(25000),
+      headers: {
+        "x-api-key": config.apiKey,
+        "anthropic-version": "2023-06-01",
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({
+        model: config.model || UNIVERSAL_PROVIDER_PRESETS.anthropic.defaultModel,
+        max_tokens: opts.maxTokens ?? 1600,
+        ...(systemMsg ? { system: systemMsg } : {}),
+        messages: convMessages
+      })
+    });
+    const data: any = await resp.json().catch(() => ({}));
+    if (!resp.ok) {
+      const err = new Error(data?.error?.message || `Anthropic HTTP ${resp.status}`) as Error & { statusCode?: number };
+      err.statusCode = resp.status;
+      throw err;
+    }
+    const text = Array.isArray(data?.content)
+      ? data.content.map((c: any) => c?.text || "").join("")
+      : "";
+    return { content: text, modelUsed: `anthropic (${config.model || "claude"})` };
+  }
+
+  // OpenAI-compatible universal endpoint (OpenRouter, HuggingFace, GitHub Models, Cerebras, SambaNova, Mistral, Together, DeepSeek, Cohere, OpenAI, Custom)
+  if (!config.baseUrl) {
+    throw new Error("Base URL is required for custom AI provider");
+  }
+  const cleanBase = config.baseUrl.replace(/\/+$/, "");
+  const endpointUrl = cleanBase.endsWith("/chat/completions") ? cleanBase : `${cleanBase}/chat/completions`;
+  const preset = UNIVERSAL_PROVIDER_PRESETS[config.provider];
+  const candidateModels: string[] = [];
+  if (config.model) candidateModels.push(config.model);
+  if (preset) {
+    for (const fm of preset.freeModels) {
+      if (!candidateModels.includes(fm)) candidateModels.push(fm);
+    }
+  }
+  if (candidateModels.length === 0) candidateModels.push("gpt-4o-mini");
+
+  let lastErr: any = null;
+  for (const modelCandidate of candidateModels) {
+    try {
+      const content = await singleOpenAiCompatibleChat({
+        endpointUrl,
+        apiKey: config.apiKey,
+        model: modelCandidate,
+        provider: config.provider,
+        messages: opts.messages,
+        jsonMode: opts.jsonMode,
+        temperature: opts.temperature,
+        maxTokens: opts.maxTokens
+      });
+      return { content, modelUsed: `${config.provider} (${modelCandidate})` };
+    } catch (err: any) {
+      lastErr = err;
+      const status = Number(err?.statusCode || 500);
+      const msgLower = String(err?.message || "").toLowerCase();
+      if (status === 401 || status === 403 || msgLower.includes("invalid api key")) {
+        throw err;
+      }
+      if (
+        opts.jsonMode &&
+        (status === 400 || status === 422) &&
+        (msgLower.includes("response_format") || msgLower.includes("json"))
+      ) {
+        try {
+          const content = await singleOpenAiCompatibleChat({
+            endpointUrl,
+            apiKey: config.apiKey,
+            model: modelCandidate,
+            provider: config.provider,
+            messages: opts.messages,
+            jsonMode: false,
+            temperature: opts.temperature,
+            maxTokens: opts.maxTokens
+          });
+          return { content, modelUsed: `${config.provider} (${modelCandidate})` };
+        } catch (retryErr: any) {
+          lastErr = retryErr;
+        }
+      }
+    }
+  }
+  throw lastErr || new Error(`AI provider ${config.provider} failed`);
+}
+
+async function runPromptWithConfiguredOrFreeGemini(opts: {
+  req: Request;
+  requestedModel?: string;
+  messages: { role: "system" | "user" | "assistant"; content: string }[];
+  jsonMode?: boolean;
+}): Promise<{ content: string; modelUsed: string }> {
+  const aiCfg = resolveActiveAiConfig(opts.req, opts.requestedModel);
+  if (aiCfg.apiKey) {
+    try {
+      return await callUniversalAiChat({
+        config: aiCfg,
+        messages: opts.messages,
+        jsonMode: opts.jsonMode
+      });
+    } catch (err: any) {
+      if (!geminiAi) throw err;
+      console.warn(`Universal AI provider (${aiCfg.provider}) failed, falling back to Gemini Free:`, err?.message || err);
+    }
+  }
+
+  if (geminiAi) {
+    const systemMsg = opts.messages
+      .filter((m) => m.role === "system")
+      .map((m) => m.content)
+      .join("\n\n");
+    const convText = opts.messages
+      .filter((m) => m.role !== "system")
+      .map((m) => `${m.role === "user" ? "User" : "Assistant"}: ${m.content}`)
+      .join("\n\n");
+
+    const resp = await geminiAi.models.generateContent({
+      model: "gemini-4-hydrogen",
+      contents: convText || "Hello",
+      config: {
+        ...(systemMsg ? { systemInstruction: systemMsg } : {}),
+        ...(opts.jsonMode ? { responseMimeType: "application/json" } : {})
+      }
+    });
+    return { content: resp.text || "", modelUsed: "gemini-4-hydrogen (free)" };
+  }
+
+  throw new Error("No free AI provider key or server Gemini fallback configured");
+}
+
 const VALID_CATEGORIES = new Set(["WORK", "STUDY", "TECH", "ENTERTAINMENT", "OTHER"]);
 
 function normalizeCategory(raw: unknown): "WORK" | "STUDY" | "TECH" | "ENTERTAINMENT" | "OTHER" {
@@ -410,35 +819,92 @@ const DISPOSABLE_DOMAINS = new Set([
 // ==========================================
 app.get("/api/health", (req: Request, res: Response): void => {
   const groqKey = resolveGroqKey(req);
+  const aiCfg = resolveActiveAiConfig(req);
   res.json({
     ok: true,
-    provider: "groq",
+    provider: aiCfg.apiKey ? `${aiCfg.provider}+gemini-free` : "gemini-free",
+    activeProvider: aiCfg.provider,
+    activeModel: aiCfg.model || DEFAULT_GROQ_MODEL,
     defaultModel: DEFAULT_GROQ_MODEL,
     fastModel: FAST_GROQ_MODEL,
     fallbackModels: GROQ_FREE_FALLBACK_MODELS,
+    supportedProviders: Object.keys(UNIVERSAL_PROVIDER_PRESETS),
     groqConfigured: Boolean(groqKey),
+    aiConfigured: Boolean(aiCfg.apiKey || SERVER_GEMINI_KEY),
+    geminiConfigured: Boolean(SERVER_GEMINI_KEY),
+    freeServicesReady: true,
     serverEnvConfigured: Boolean(SERVER_GROQ_KEY),
     timestamp: new Date().toISOString()
   });
 });
 
 app.get("/api/ai/models", async (req: Request, res: Response): Promise<void> => {
-  const groqKey = resolveGroqKey(req);
-  if (!groqKey) {
+  const reqProvider = String(req.query.provider || "").trim().toLowerCase();
+  const aiCfg = resolveActiveAiConfig(req);
+  const provider = reqProvider || aiCfg.provider || "groq";
+  const preset = UNIVERSAL_PROVIDER_PRESETS[provider] || UNIVERSAL_PROVIDER_PRESETS.groq;
+
+  if (provider === "groq") {
+    const groqKey = aiCfg.provider === "groq" ? aiCfg.apiKey : resolveGroqKey(req);
+    if (!groqKey) {
+      res.json({
+        ok: true,
+        live: false,
+        provider: "groq",
+        defaultModel: DEFAULT_GROQ_MODEL,
+        models: GROQ_FREE_FALLBACK_MODELS
+      });
+      return;
+    }
+    const liveModels = await fetchAvailableGroqChatModels(groqKey);
     res.json({
       ok: true,
-      live: false,
+      live: liveModels.length > 0,
+      provider: "groq",
       defaultModel: DEFAULT_GROQ_MODEL,
-      models: GROQ_FREE_FALLBACK_MODELS
+      models: liveModels.length > 0 ? liveModels : GROQ_FREE_FALLBACK_MODELS
     });
     return;
   }
-  const liveModels = await fetchAvailableGroqChatModels(groqKey);
+
+  if (aiCfg.provider === provider && aiCfg.apiKey && aiCfg.baseUrl && provider !== "anthropic") {
+    try {
+      const modelsUrl = `${aiCfg.baseUrl.replace(/\/+$/, "")}/models`;
+      const safeUrl = await assertSafeExternalUrl(modelsUrl);
+      const resp = await fetch(safeUrl.toString(), {
+        signal: AbortSignal.timeout(7000),
+        headers: { Authorization: `Bearer ${aiCfg.apiKey}`, Accept: "application/json" }
+      });
+      if (resp.ok) {
+        const data: any = await resp.json().catch(() => ({}));
+        const rawIds: string[] = Array.isArray(data?.data)
+          ? data.data.map((m: any) => String(m?.id || "").trim()).filter(Boolean)
+          : [];
+        const freePreferred = provider === "openrouter"
+          ? rawIds.filter((id) => id.includes(":free")).slice(0, 20)
+          : rawIds.slice(0, 25);
+        if (freePreferred.length > 0) {
+          res.json({
+            ok: true,
+            live: true,
+            provider,
+            defaultModel: preset.defaultModel || freePreferred[0],
+            models: freePreferred
+          });
+          return;
+        }
+      }
+    } catch {
+      // Fallback to curated free list below
+    }
+  }
+
   res.json({
     ok: true,
-    live: liveModels.length > 0,
-    defaultModel: DEFAULT_GROQ_MODEL,
-    models: liveModels.length > 0 ? liveModels : GROQ_FREE_FALLBACK_MODELS
+    live: false,
+    provider,
+    defaultModel: preset.defaultModel,
+    models: preset.freeModels
   });
 });
 
@@ -446,15 +912,16 @@ app.get("/api/ai/models", async (req: Request, res: Response): Promise<void> => 
 // API ROUTE 1: ANALYZE WEBSITE URL (GROQ AI AUTO-FILL)
 // ==========================================
 async function handleAnalyzeUrl(req: Request, res: Response): Promise<void> {
-  const { url, language } = req.body || {};
+  const { url, language, systemPromptOverride } = req.body || {};
   if (!url) {
     res.status(400).json({ error: "URL parameter is missing" });
     return;
   }
-  const groqKey = resolveGroqKey(req);
-  if (!groqKey) {
+
+  const aiCfg = resolveActiveAiConfig(req);
+  if (!aiCfg.apiKey && !geminiAi) {
     res.status(503).json({
-      error: "GROQ_API_KEY is not configured. Add it in server Secrets or activate a Groq token in the Tokens & API Keys Vault."
+      error: "No AI API key is configured. Add any free AI key (Groq, OpenRouter, HuggingFace, Cerebras, GitHub, etc.) in the Tokens Vault."
     });
     return;
   }
@@ -470,12 +937,16 @@ Suggest appropriate metadata for a bookmarks manager in valid JSON format with t
 "tags": (array of strings, 3-4 lowercase keyword tags matching this site).
 Return ONLY raw JSON.`;
 
-    const textResult = await callGroqChat({
-      apiKey: groqKey,
-      model: resolveGroqModel(undefined, req.header("x-groq-model")),
+    const systemContent =
+      typeof systemPromptOverride === "string" && systemPromptOverride.trim()
+        ? systemPromptOverride.trim()
+        : "You are a precise bookmark metadata analyzer. Always reply in valid JSON.";
+
+    const { content: textResult } = await runPromptWithConfiguredOrFreeGemini({
+      req,
       jsonMode: true,
       messages: [
-        { role: "system", content: "You are a precise bookmark metadata analyzer. Always reply in valid JSON." },
+        { role: "system", content: systemContent },
         { role: "user", content: prompt }
       ]
     });
@@ -491,7 +962,7 @@ Return ONLY raw JSON.`;
     });
   } catch (err: any) {
     const status = err?.statusCode && err.statusCode >= 400 && err.statusCode < 600 ? err.statusCode : 500;
-    console.error("Groq Analyze URL error:", err?.message || err);
+    console.error("Universal AI Analyze URL error:", err?.message || err);
     res.status(status).json({ error: err?.message || "Analyze failed" });
   }
 }
@@ -572,18 +1043,19 @@ app.post("/api/ai/verify-email", handleVerifyEmail);
 app.post("/api/gemini/verify-email", handleVerifyEmail);
 
 // ==========================================
-// API ROUTE 3: NATURAL LANGUAGE SEARCH (GROQ)
+// API ROUTE 3: NATURAL LANGUAGE SEARCH (UNIVERSAL FREE AI)
 // ==========================================
 async function handleNaturalSearch(req: Request, res: Response): Promise<void> {
-  const { query, bookmarks = [], emails = [] } = req.body || {};
+  const { query, bookmarks = [], emails = [], systemPromptOverride } = req.body || {};
   if (!query) {
     res.status(400).json({ error: "Query parameter is missing" });
     return;
   }
-  const groqKey = resolveGroqKey(req);
-  if (!groqKey) {
+
+  const aiCfg = resolveActiveAiConfig(req);
+  if (!aiCfg.apiKey && !geminiAi) {
     res.status(503).json({
-      error: "GROQ_API_KEY is not configured. Add it in server Secrets or activate a Groq token in the Tokens & API Keys Vault."
+      error: "No AI API key is configured. Activate a free AI token in the Tokens & API Keys Vault."
     });
     return;
   }
@@ -602,12 +1074,16 @@ Provide your suggested listings in a strictly validated JSON structure with thes
 
 Return ONLY raw JSON.`;
 
-    const raw = await callGroqChat({
-      apiKey: groqKey,
-      model: FAST_GROQ_MODEL,
+    const systemContent =
+      typeof systemPromptOverride === "string" && systemPromptOverride.trim()
+        ? systemPromptOverride.trim()
+        : "You are a semantic search engine. Always reply in valid JSON.";
+
+    const { content: raw } = await runPromptWithConfiguredOrFreeGemini({
+      req,
       jsonMode: true,
       messages: [
-        { role: "system", content: "You are a semantic search engine. Always reply in valid JSON." },
+        { role: "system", content: systemContent },
         { role: "user", content: prompt }
       ]
     });
@@ -619,7 +1095,7 @@ Return ONLY raw JSON.`;
     });
   } catch (err: any) {
     const status = err?.statusCode && err.statusCode >= 400 && err.statusCode < 600 ? err.statusCode : 500;
-    console.error("Groq semantic search failed:", err?.message || err);
+    console.error("Universal AI semantic search failed:", err?.message || err);
     res.status(status).json({ error: err?.message || "Natural search failed" });
   }
 }
@@ -628,13 +1104,15 @@ app.post("/api/ai/natural-search", handleNaturalSearch);
 app.post("/api/gemini/natural-search", handleNaturalSearch);
 
 // ==========================================
-// API ROUTE 4: CONVERSATIONAL ASSISTANT (GROQ CHAT)
+// API ROUTE 4: CONVERSATIONAL ASSISTANT (UNIVERSAL FREE AI CHAT)
 // ==========================================
 async function handleAiChat(req: Request, res: Response): Promise<void> {
   const {
     messages,
+    attachments = [],
     bookmarks = [],
     emails = [],
+    ssoEmails = [],
     folders = [],
     tags = [],
     prompts = [],
@@ -647,17 +1125,17 @@ async function handleAiChat(req: Request, res: Response): Promise<void> {
     res.status(400).json({ error: "Missing transcript history" });
     return;
   }
-  const groqKey = resolveGroqKey(req);
-  if (!groqKey) {
+
+  const aiCfg = resolveActiveAiConfig(req, model);
+  if (!aiCfg.apiKey && !geminiAi) {
     res.status(503).json({
-      error: "GROQ_API_KEY is not configured. Add it in server Secrets or activate a Groq token in the Tokens & API Keys Vault."
+      error: "No AI API key configured. Add any free API key (Groq, OpenRouter, HuggingFace, Cerebras, GitHub, etc.) in the Tokens Vault."
     });
     return;
   }
 
-  const selectedGroqModel = resolveGroqModel(model, req.header("x-groq-model"));
-  const conciseMode = selectedGroqModel === FAST_GROQ_MODEL || selectedGroqModel === "llama-3.1-8b-instant";
-  const modelLabel = `Groq (${selectedGroqModel})`;
+  const conciseMode = aiCfg.model === FAST_GROQ_MODEL || aiCfg.model === "llama-3.1-8b-instant";
+  const modelLabel = aiCfg.apiKey ? `${aiCfg.provider} (${aiCfg.model || "auto"})` : "Gemini 4 Hydrogen (Free)";
 
   try {
     const bSummary = bookmarks
@@ -666,6 +1144,8 @@ async function handleAiChat(req: Request, res: Response): Promise<void> {
     const eSummary = emails
       .map((e: any) => `- ${e.name || "NoName"}: Mail: ${e.email}, Comp: ${e.company || "None"}, FolderId: ${e.folderId || "none"}, Priority: ${e.priority}, ID: ${e.id}`)
       .join("\n");
+    const ssoList = Array.isArray(ssoEmails) ? ssoEmails.filter((x: any) => typeof x === "string" && x.includes("@")) : [];
+    const ssoSummary = ssoList.length > 0 ? `\nIMPORTED FILE / QUICK SSO EMAILS:\n${ssoList.map((em: string) => `- ${em}`).join("\n")}` : "";
     const fSummary = Array.isArray(folders)
       ? folders.map((f: any) => `- ${f.name} (ID: ${f.id}, Type: ${f.type})`).join("\n")
       : "";
@@ -684,13 +1164,14 @@ async function handleAiChat(req: Request, res: Response): Promise<void> {
 You MUST output STRICT valid JSON matching this schema:
 {
   "text": "Confirmation or response message to the user in ${language === "ar" ? "Arabic" : "English"}",
-  "action": "save-bookmark" | "save-email" | "save-token" | "create-folder" | "create-tag" | "save-prompt" | "delete-bookmark" | "delete-email" | "move-to-folder" | "search-workspace" | "merge-duplicates" | "delete-broken-links" | "audit-links" | "navigate" | "none",
+  "action": "save-bookmark" | "save-email" | "save-emails-batch" | "save-token" | "create-folder" | "create-tag" | "save-prompt" | "delete-bookmark" | "delete-email" | "move-to-folder" | "search-workspace" | "merge-duplicates" | "delete-broken-links" | "audit-links" | "navigate" | "generate-image" | "web-image-search" | "web-search" | "download-file" | "none",
   "payload": <object or null>
 }
 ACTION PAYLOADS:
 - save-bookmark: { "url": "https://...", "title": "...", "description": "...", "category": "WORK"|"STUDY"|"TECH"|"ENTERTAINMENT"|"OTHER", "tags": ["..."], "folderName": "optional" }
 - save-email: { "email": "...", "name": "...", "domain": "...", "company": "...", "category": "WORK"|"STUDY"|"TECH"|"ENTERTAINMENT"|"OTHER", "tags": ["..."], "notes": "..." }
-- save-token: { "name": "...", "provider": "groq"|"openai"|"anthropic"|"huggingface"|"github"|"firebase"|"supabase"|"custom", "tokenValue": "...", "baseUrl": "optional", "model": "optional", "isActive": true }
+- save-emails-batch: { "emails": [{ "email": "...", "name": "...", "domain": "...", "company": "...", "category": "WORK"|"STUDY"|"TECH"|"ENTERTAINMENT"|"OTHER", "notes": "..." }] }
+- save-token: { "name": "...", "provider": "groq"|"openrouter"|"huggingface"|"github"|"cerebras"|"sambanova"|"mistral"|"together"|"deepseek"|"cohere"|"openai"|"anthropic"|"firebase"|"supabase"|"custom", "tokenValue": "...", "baseUrl": "optional", "model": "optional", "isActive": true }
 - create-folder: { "name": "...", "type": "bookmark"|"email"|"all" }
 - create-tag: { "name": "...", "color": "#6366f1" }
 - save-prompt: { "titleAr": "...", "titleEn": "...", "promptText": "...", "targetProvider": "groq", "categoryAr": "...", "categoryEn": "..." }
@@ -698,16 +1179,21 @@ ACTION PAYLOADS:
 - delete-email: { "id": "optional", "email": "optional" }
 - move-to-folder: { "itemType": "bookmark"|"email", "itemId": "optional", "query": "optional title/url/email", "folderId": "optional", "folderName": "optional" }
 - search-workspace: { "query": "...", "bookmarkIds": ["..."], "emailIds": ["..."], "navigateTo": "optional bookmarks|emails|tokens|prompts|supabase_explorer|code_studio" }
+- generate-image: { "prompt": "visual prompt for free image generation" }
+- web-image-search: { "query": "search query for web photos", "count": 6 }
+- web-search: { "query": "search query for web info" }
+- download-file: { "filename": "file.json|csv|txt|md|html|svg", "content": "file body text", "mimeType": "text/plain|application/json|text/csv|text/markdown|text/html|image/svg+xml" }
 - merge-duplicates: null
 - delete-broken-links: { "permanent": false }
 - audit-links: null
 - navigate: { "section": "dashboard|bookmarks|register_bookmark|emails|tokens|prompts|data_hub|supabase_explorer|code_studio|appearance|settings|analytics|n8n|trash" }`;
 
+    const attachmentContext = buildTextAttachmentPromptBlock(attachments);
     const systemInstruction = `${baseDirective}
 The primary language is ${language === "ar" ? "Arabic (العربية)" : "English"}. Respond in this language clearly.${conciseMode ? " Keep responses extra brief." : ""}
 
 BOOKMARKS DATASET:\n${bSummary || "No active bookmarks recorded yet."}
-CONTACTS DATASET:\n${eSummary || "No contacts saved yet."}
+CONTACTS DATASET:\n${eSummary || "No contacts saved yet."}${ssoSummary}
 FOLDERS DATASET:\n${fSummary || "None"}
 TAGS: ${tSummary || "None"}
 PROMPTS:\n${pSummary || "None"}
@@ -715,19 +1201,22 @@ TOKENS:\n${tokSummary || "None"}
 
 Always return strictly valid JSON.`;
 
-    const groqMessages: { role: "system" | "user" | "assistant"; content: string }[] = [
+    const chatMessages: { role: "system" | "user" | "assistant"; content: string }[] = [
       { role: "system", content: systemInstruction },
-      ...messages.map((m: any) => ({
+      ...messages.map((m: any, idx: number, arr: any[]) => ({
         role: (m.role === "user" ? "user" : "assistant") as "user" | "assistant",
-        content: String(m.content || "")
+        content:
+          idx === arr.length - 1 && attachmentContext
+            ? `${String(m.content || "")}\n${attachmentContext}`
+            : String(m.content || "")
       }))
     ];
 
-    const { content: replyText, modelUsed } = await callGroqChatWithMeta({
-      apiKey: groqKey,
-      model: selectedGroqModel,
+    const { content: replyText, modelUsed } = await runPromptWithConfiguredOrFreeGemini({
+      req,
+      requestedModel: model,
       jsonMode: true,
-      messages: groqMessages
+      messages: chatMessages
     });
 
     let parsed: any = {};
@@ -753,7 +1242,7 @@ Always return strictly valid JSON.`;
     });
   } catch (err: any) {
     const status = err?.statusCode && err.statusCode >= 400 && err.statusCode < 600 ? err.statusCode : 500;
-    console.error("Groq chat routing error:", err?.message || err);
+    console.error("Universal AI chat routing error:", err?.message || err);
     res.status(status).json({ error: err?.message || "Assistant transaction failed" });
   }
 }
@@ -762,18 +1251,19 @@ app.post("/api/ai/chat", handleAiChat);
 app.post("/api/gemini/chat", handleAiChat);
 
 // ==========================================
-// API ROUTE 5: INTELLIGENT BROKEN URL FIXER (GROQ)
+// API ROUTE 5: INTELLIGENT BROKEN URL FIXER (UNIVERSAL FREE AI)
 // ==========================================
 async function handleFixBrokenUrl(req: Request, res: Response): Promise<void> {
-  const { url, title, language } = req.body || {};
+  const { url, title, language, systemPromptOverride } = req.body || {};
   if (!url) {
     res.status(400).json({ error: "URL parameter is missing" });
     return;
   }
-  const groqKey = resolveGroqKey(req);
-  if (!groqKey) {
+
+  const aiCfg = resolveActiveAiConfig(req);
+  if (!aiCfg.apiKey && !geminiAi) {
     res.status(503).json({
-      error: "GROQ_API_KEY is not configured. Add it in server Secrets or activate a Groq token in the Tokens & API Keys Vault."
+      error: "No AI API key is configured. Activate a free AI token in the Tokens & API Keys Vault."
     });
     return;
   }
@@ -799,12 +1289,16 @@ Return JSON strictly:
   ]
 }`;
 
-    const raw = await callGroqChat({
-      apiKey: groqKey,
-      model: resolveGroqModel(undefined, req.header("x-groq-model")),
+    const systemContent =
+      typeof systemPromptOverride === "string" && systemPromptOverride.trim()
+        ? systemPromptOverride.trim()
+        : "You diagnose broken URLs and output valid JSON only.";
+
+    const { content: raw } = await runPromptWithConfiguredOrFreeGemini({
+      req,
       jsonMode: true,
       messages: [
-        { role: "system", content: "You diagnose broken URLs and output valid JSON only." },
+        { role: "system", content: systemContent },
         { role: "user", content: prompt }
       ]
     });
@@ -817,7 +1311,7 @@ Return JSON strictly:
     });
   } catch (err: any) {
     const status = err?.statusCode && err.statusCode >= 400 && err.statusCode < 600 ? err.statusCode : 500;
-    console.error("Groq broken link fixer failed:", err?.message || err);
+    console.error("Universal AI broken link fixer failed:", err?.message || err);
     res.status(status).json({ error: err?.message || "URL fixer failed" });
   }
 }
@@ -826,31 +1320,35 @@ app.post("/api/ai/fix-broken-url", handleFixBrokenUrl);
 app.post("/api/gemini/fix-broken-url", handleFixBrokenUrl);
 
 // ==========================================
-// API ROUTE 6: ARABIC TO ENGLISH TRANSLATOR (GROQ)
+// API ROUTE 6: ARABIC TO ENGLISH TRANSLATOR (UNIVERSAL FREE AI)
 // ==========================================
 async function handleTranslate(req: Request, res: Response): Promise<void> {
-  const { text } = req.body || {};
+  const { text, systemPromptOverride } = req.body || {};
   if (!text || !String(text).trim()) {
     res.json({ translatedText: "" });
     return;
   }
-  const groqKey = resolveGroqKey(req);
-  if (!groqKey) {
+
+  const aiCfg = resolveActiveAiConfig(req);
+  if (!aiCfg.apiKey && !geminiAi) {
     res.status(503).json({
-      error: "GROQ_API_KEY is not configured. Add it in server Secrets or activate a Groq token in the Tokens & API Keys Vault."
+      error: "No AI API key is configured. Activate a free AI token in the Tokens & API Keys Vault."
     });
     return;
   }
 
   try {
     const prompt = `Translate the following text from Arabic to professional, prompt-engineering grade English. Ensure variable placeholders like [name], [arg] are preserved. Output ONLY the translated English text:\n\n${String(text).trim()}`;
+    const systemContent =
+      typeof systemPromptOverride === "string" && systemPromptOverride.trim()
+        ? systemPromptOverride.trim()
+        : "You are a technical translator from Arabic to concise prompt-engineering English.";
 
-    const translated = await callGroqChat({
-      apiKey: groqKey,
-      model: FAST_GROQ_MODEL,
+    const { content: translated } = await runPromptWithConfiguredOrFreeGemini({
+      req,
       jsonMode: false,
       messages: [
-        { role: "system", content: "You are a technical translator from Arabic to concise prompt-engineering English." },
+        { role: "system", content: systemContent },
         { role: "user", content: prompt }
       ]
     });
@@ -858,7 +1356,7 @@ async function handleTranslate(req: Request, res: Response): Promise<void> {
     res.json({ translatedText: translated.trim() });
   } catch (err: any) {
     const status = err?.statusCode && err.statusCode >= 400 && err.statusCode < 600 ? err.statusCode : 500;
-    console.error("Groq translation fail:", err?.message || err);
+    console.error("Universal AI translation fail:", err?.message || err);
     res.status(status).json({ error: err?.message || "Translation request failed" });
   }
 }
@@ -870,7 +1368,7 @@ app.post("/api/gemini/translate", handleTranslate);
 // API ROUTE 6B: LIVE API TOKEN VERIFICATION (SSRF-GUARDED, ZERO LOGGING OF SECRETS)
 // ==========================================
 app.post("/api/tokens/verify", async (req: Request, res: Response): Promise<void> => {
-  const provider = String(req.body?.provider || "custom").toLowerCase();
+  const rawProvider = String(req.body?.provider || "").toLowerCase().trim();
   const tokenValue = String(req.body?.tokenValue || "").trim();
   const baseUrl = typeof req.body?.baseUrl === "string" ? req.body.baseUrl.trim() : "";
 
@@ -879,6 +1377,8 @@ app.post("/api/tokens/verify", async (req: Request, res: Response): Promise<void
     return;
   }
 
+  const provider = rawProvider || inferProviderFromKeyPrefix(tokenValue) || "custom";
+
   let targetUrl = "";
   const headers: Record<string, string> = {
     "User-Agent": "SmartWorkspaceTokenVerifier/1.0",
@@ -886,26 +1386,24 @@ app.post("/api/tokens/verify", async (req: Request, res: Response): Promise<void
   };
 
   try {
-    if (provider === "groq") {
-      const base = baseUrl ? baseUrl.replace(/\/+$/, "") : "https://api.groq.com/openai/v1";
-      targetUrl = base.endsWith("/models") ? base : `${base}/models`;
-      headers.Authorization = `Bearer ${tokenValue}`;
-    } else if (provider === "openai") {
-      const base = baseUrl ? baseUrl.replace(/\/+$/, "") : "https://api.openai.com/v1";
-      targetUrl = base.endsWith("/models") ? base : `${base}/models`;
-      headers.Authorization = `Bearer ${tokenValue}`;
-    } else if (provider === "github") {
-      targetUrl = "https://api.github.com/user";
+    const preset = UNIVERSAL_PROVIDER_PRESETS[provider];
+    const cleanInputBase = baseUrl.replace(/\/chat\/completions\/?$/i, "").replace(/\/+$/, "");
+
+    if (provider === "github") {
+      targetUrl = cleanInputBase && cleanInputBase.includes("models.inference")
+        ? `${cleanInputBase}/models`
+        : "https://api.github.com/user";
       headers.Authorization = `Bearer ${tokenValue}`;
     } else if (provider === "huggingface") {
       targetUrl = "https://huggingface.co/api/whoami-v2";
       headers.Authorization = `Bearer ${tokenValue}`;
     } else if (provider === "anthropic") {
-      targetUrl = "https://api.anthropic.com/v1/models";
+      const base = cleanInputBase || "https://api.anthropic.com/v1";
+      targetUrl = base.endsWith("/models") ? base : `${base}/models`;
       headers["x-api-key"] = tokenValue;
       headers["anthropic-version"] = "2023-06-01";
     } else if (provider === "supabase") {
-      if (!baseUrl) {
+      if (!cleanInputBase) {
         res.status(400).json({
           valid: false,
           status: 400,
@@ -913,12 +1411,19 @@ app.post("/api/tokens/verify", async (req: Request, res: Response): Promise<void
         });
         return;
       }
-      const base = baseUrl.replace(/\/+$/, "");
-      targetUrl = base.endsWith("/rest/v1") ? `${base}/` : `${base}/rest/v1/`;
+      targetUrl = cleanInputBase.endsWith("/rest/v1") ? `${cleanInputBase}/` : `${cleanInputBase}/rest/v1/`;
       headers.apikey = tokenValue;
       headers.Authorization = `Bearer ${tokenValue}`;
-    } else if (baseUrl) {
-      targetUrl = baseUrl;
+    } else if (preset && preset.baseUrl) {
+      const base = cleanInputBase || preset.baseUrl;
+      targetUrl = base.endsWith("/models") ? base : `${base}/models`;
+      headers.Authorization = `Bearer ${tokenValue}`;
+      if (provider === "openrouter") {
+        headers["HTTP-Referer"] = "https://smart-workspace.local";
+        headers["X-Title"] = "Smart Bookmark & Email Manager";
+      }
+    } else if (cleanInputBase) {
+      targetUrl = cleanInputBase.endsWith("/models") ? cleanInputBase : `${cleanInputBase}/models`;
       headers.Authorization = `Bearer ${tokenValue}`;
     } else {
       res.status(400).json({
@@ -943,15 +1448,18 @@ app.post("/api/tokens/verify", async (req: Request, res: Response): Promise<void
 
       if (upstream.ok) {
         let detail = `HTTP ${upstream.status} OK`;
-        if (provider === "groq" || provider === "openai" || provider === "anthropic") {
-          const count = Array.isArray(payload?.data) ? payload.data.length : undefined;
-          detail = count !== undefined ? `Verified (${count} models accessible)` : "Verified & Active";
-        } else if (provider === "github" && payload?.login) {
-          detail = `Verified GitHub user: @${payload.login}`;
+        if (provider === "github" && payload?.login) {
+          detail = `Verified GitHub account: @${payload.login}`;
         } else if (provider === "huggingface" && payload?.name) {
           detail = `Verified HuggingFace account: ${payload.name}`;
         } else if (provider === "supabase") {
           detail = "Verified Supabase REST API & Key";
+        } else {
+          const count = Array.isArray(payload?.data) ? payload.data.length : undefined;
+          detail =
+            count !== undefined
+              ? `Verified ${provider.toUpperCase()} (${count} models accessible)`
+              : `Verified ${provider.toUpperCase()} & Active`;
         }
         res.json({
           valid: true,
@@ -1878,7 +2386,8 @@ const TELEMETRY_TARGETS: TelemetryTarget[] = [
 
 app.get("/api/telemetry/ping", async (req: Request, res: Response): Promise<void> => {
   const checkedAt = new Date().toISOString();
-  const groqConfigured = Boolean(resolveGroqKey(req));
+  const aiCfg = resolveActiveAiConfig(req);
+  const groqConfigured = Boolean(aiCfg.apiKey || geminiAi || resolveGroqKey(req));
   const targets = await Promise.all(
     TELEMETRY_TARGETS.map(async (target) => {
       const start = Date.now();
@@ -1921,6 +2430,8 @@ app.get("/api/telemetry/ping", async (req: Request, res: Response): Promise<void
   res.json({
     ok: true,
     groqConfigured,
+    aiConfigured: groqConfigured,
+    activeProvider: aiCfg.provider,
     checkedAt,
     targets
   });
@@ -2423,12 +2934,11 @@ app.post("/api/n8n/inbound", async (req: Request, res: Response): Promise<void> 
     try {
       const parsed = new URL(/^https?:\/\//i.test(rawUrl) ? rawUrl : `https://${rawUrl}`);
       const host = parsed.hostname.replace(/^www\./, "");
-      const groqKey = resolveGroqKey(req);
-      if (groqKey) {
+      const aiCfg = resolveActiveAiConfig(req);
+      if (aiCfg.apiKey || geminiAi) {
         const prompt = `Analyze this URL address: "${parsed.toString()}". Return strict JSON with keys: "title", "description", "category" (WORK|STUDY|TECH|ENTERTAINMENT|OTHER), "tags" (array of 3 lowercase strings).`;
-        const rawAi = await callGroqChat({
-          apiKey: groqKey,
-          model: FAST_GROQ_MODEL,
+        const { content: rawAi } = await runPromptWithConfiguredOrFreeGemini({
+          req,
           jsonMode: true,
           messages: [
             { role: "system", content: "You analyze URLs and output valid JSON." },
@@ -2786,6 +3296,759 @@ app.get("/api/news/world", async (req: Request, res: Response): Promise<void> =>
     updatedAt,
     items: interleaved
   });
+});
+
+// ==========================================
+// API ROUTE 12: FREE INTEGRATED AI SERVICES
+// (MULTIMODAL FILE CHAT, WEB SEARCH, IMAGE SEARCH, FREE IMAGE GEN, VOICE STT & TTS)
+// ==========================================
+
+function stripDataUrlPrefix(raw: string): string {
+  const idx = raw.indexOf("base64,");
+  return idx !== -1 ? raw.slice(idx + "base64,".length).trim() : raw.trim();
+}
+
+async function translateQueryToEnglishForSearch(query: string, req: Request): Promise<string> {
+  const trimmed = query.trim();
+  if (!/[\u0600-\u06FF]/.test(trimmed)) return trimmed;
+
+  try {
+    const { content } = await runPromptWithConfiguredOrFreeGemini({
+      req,
+      jsonMode: false,
+      messages: [
+        { role: "system", content: "Translate Arabic queries into concise English search keywords. Output ONLY the keywords, no quotes." },
+        { role: "user", content: trimmed }
+      ]
+    });
+    if (content && content.trim()) {
+      return content.trim().replace(/^["']|["']$/g, "");
+    }
+  } catch {
+    // Return original query on failure
+  }
+  return trimmed;
+}
+
+function buildTextAttachmentPromptBlock(attachments: any[]): string {
+  if (!Array.isArray(attachments) || attachments.length === 0) return "";
+  const validAttachments = attachments.slice(0, 5);
+  const blocks: string[] = [];
+  const extractedEmailsSet = new Set<string>();
+  const extractedUrlsSet = new Set<string>();
+  const emailRe = /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g;
+  const urlRe = /https?:\/\/[^\s"'<>]+/gi;
+
+  for (const att of validAttachments) {
+    const name = String(att?.name || "file");
+    const mime = String(att?.mimeType || "unknown");
+    if (typeof att?.textContent === "string" && att.textContent.trim()) {
+      const text = att.textContent.slice(0, 40000);
+      (text.match(emailRe) || []).forEach((m) => extractedEmailsSet.add(m.toLowerCase()));
+      (text.match(urlRe) || []).forEach((u) => extractedUrlsSet.add(u));
+      blocks.push(`[File: ${name} (${mime})]\n${text}`);
+    } else if (typeof att?.dataBase64 === "string" && att.dataBase64.trim()) {
+      let recoveredHint = "";
+      try {
+        const rawBytes = Buffer.from(stripDataUrlPrefix(att.dataBase64), "base64");
+        const asciiScan = rawBytes.toString("latin1");
+        const emailsFound = Array.from(new Set((asciiScan.match(emailRe) || []).map((x) => x.toLowerCase()))).slice(0, 100);
+        emailsFound.forEach((em) => extractedEmailsSet.add(em));
+        if (emailsFound.length > 0) {
+          recoveredHint = `\n[Recovered Emails from binary file]: ${emailsFound.join(", ")}`;
+        }
+      } catch {
+        // Ignore scan error
+      }
+      blocks.push(`[Binary Attachment: ${name} (${mime})]${recoveredHint}`);
+    }
+  }
+
+  if (extractedEmailsSet.size > 0) {
+    blocks.unshift(`[DETECTED_EMAILS_IN_ATTACHMENTS (${extractedEmailsSet.size})]: ${Array.from(extractedEmailsSet).slice(0, 200).join(", ")}`);
+  }
+  if (extractedUrlsSet.size > 0) {
+    blocks.unshift(`[DETECTED_URLS_IN_ATTACHMENTS (${extractedUrlsSet.size})]: ${Array.from(extractedUrlsSet).slice(0, 80).join(", ")}`);
+  }
+
+  return blocks.join("\n\n");
+}
+
+// 12A: Multimodal Chat (handles uploaded images, PDFs, audio, text/code/JSON/CSV/Excel files + workspace actions)
+app.post("/api/ai/multimodal-chat", async (req: Request, res: Response): Promise<void> => {
+  const {
+    messages = [],
+    attachments = [],
+    bookmarks = [],
+    emails = [],
+    ssoEmails = [],
+    folders = [],
+    tags = [],
+    prompts = [],
+    tokens = [],
+    language = "ar",
+    systemPromptOverride
+  } = req.body || {};
+
+  if (!Array.isArray(messages) || messages.length === 0) {
+    res.status(400).json({ error: "Missing messages array" });
+    return;
+  }
+
+  const isAr = language === "ar";
+  const bSummary = bookmarks
+    .slice(0, 250)
+    .map((b: any) => `- ${b.title || "Untitled"}: URL: ${b.url}, Cat: ${b.category}, FolderId: ${b.folderId || "none"}, Tags: ${(b.tags || []).join(",")}, Fav: ${b.favorite}, Broken: ${Boolean(b.isBroken)}, ID: ${b.id}`)
+    .join("\n");
+  const eSummary = emails
+    .slice(0, 300)
+    .map((e: any) => `- ${e.name || "NoName"}: Mail: ${e.email}, Comp: ${e.company || "None"}, FolderId: ${e.folderId || "none"}, Priority: ${e.priority}, ID: ${e.id}`)
+    .join("\n");
+  const ssoList = Array.isArray(ssoEmails) ? ssoEmails.filter((x: any) => typeof x === "string" && x.includes("@")) : [];
+  const ssoSummary = ssoList.length > 0 ? `\nIMPORTED FILE / QUICK SSO EMAILS:\n${ssoList.map((em: string) => `- ${em}`).join("\n")}` : "";
+  const fSummary = Array.isArray(folders) ? folders.map((f: any) => `- ${f.name} (ID: ${f.id}, Type: ${f.type})`).join("\n") : "";
+  const tSummary = Array.isArray(tags) ? tags.map((tg: any) => `${tg.name} (${tg.id})`).join(", ") : "";
+  const pSummary = Array.isArray(prompts) ? prompts.map((pr: any) => `- ${pr.titleAr || pr.titleEn} (ID: ${pr.id})`).join("\n") : "";
+  const tokSummary = Array.isArray(tokens) ? tokens.map((tk: any) => `- ${tk.name} [${tk.provider}] active=${Boolean(tk.isActive)} (ID: ${tk.id})`).join("\n") : "";
+
+  const baseDirective =
+    typeof systemPromptOverride === "string" && systemPromptOverride.trim()
+      ? systemPromptOverride.trim()
+      : `You are a full-capability Smart Workspace AI Controller.
+Output STRICT valid JSON matching this schema:
+{
+  "text": "Helpful response in ${isAr ? "Arabic" : "English"}",
+  "action": "save-bookmark" | "save-email" | "save-emails-batch" | "save-token" | "create-folder" | "create-tag" | "save-prompt" | "delete-bookmark" | "delete-email" | "move-to-folder" | "search-workspace" | "merge-duplicates" | "delete-broken-links" | "audit-links" | "navigate" | "generate-image" | "web-image-search" | "web-search" | "download-file" | "none",
+  "payload": <object or null>
+}
+ACTION PAYLOADS:
+- save-bookmark: { "url": "https://...", "title": "...", "description": "...", "category": "WORK"|"STUDY"|"TECH"|"ENTERTAINMENT"|"OTHER", "tags": ["..."], "folderName": "optional" }
+- save-email: { "email": "...", "name": "...", "domain": "...", "company": "...", "category": "WORK"|"STUDY"|"TECH"|"ENTERTAINMENT"|"OTHER", "tags": ["..."], "notes": "..." }
+- save-emails-batch: { "emails": [{ "email": "...", "name": "...", "domain": "...", "company": "...", "category": "WORK"|"STUDY"|"TECH"|"ENTERTAINMENT"|"OTHER", "notes": "..." }] }
+- save-token: { "name": "...", "provider": "groq"|"openai"|"anthropic"|"huggingface"|"github"|"firebase"|"supabase"|"custom", "tokenValue": "...", "baseUrl": "optional", "model": "optional", "isActive": true }
+- create-folder: { "name": "...", "type": "bookmark"|"email"|"all" }
+- create-tag: { "name": "...", "color": "#6366f1" }
+- save-prompt: { "titleAr": "...", "titleEn": "...", "promptText": "...", "targetProvider": "groq", "categoryAr": "...", "categoryEn": "..." }
+- delete-bookmark: { "id": "optional", "url": "optional", "title": "optional", "permanent": false }
+- delete-email: { "id": "optional", "email": "optional" }
+- move-to-folder: { "itemType": "bookmark"|"email", "itemId": "optional", "query": "optional", "folderId": "optional", "folderName": "optional" }
+- search-workspace: { "query": "...", "bookmarkIds": ["..."], "emailIds": ["..."], "navigateTo": "optional" }
+- generate-image: { "prompt": "detailed visual prompt describing the image to generate", "aspectRatio": "1:1" }
+- web-image-search: { "query": "image search query", "count": 6 }
+- web-search: { "query": "web search query" }
+- download-file: { "filename": "export.json|csv|txt|md|html|svg", "content": "full file content string", "mimeType": "text/plain|application/json|text/csv|text/markdown|text/html|image/svg+xml" }
+- merge-duplicates: null
+- delete-broken-links: { "permanent": false }
+- audit-links: null
+- navigate: { "section": "dashboard|bookmarks|register_bookmark|emails|tokens|prompts|data_hub|supabase_explorer|code_studio|appearance|settings|analytics|n8n|trash" }`;
+
+  const systemInstruction = `${baseDirective}
+Primary language: ${isAr ? "Arabic (العربية)" : "English"}.
+If the user uploaded files (images, PDF, audio, text, CSV, Excel, EML, VCF, JSON, HTML), inspect them thoroughly and help analyze, summarize, answer questions, list all email accounts inside them, or import/save them using save-emails-batch / save-email / save-bookmark.
+If the user asks to generate/create/draw an image, return action "generate-image" with payload { "prompt": "..." }.
+If the user asks to search the internet for an image or photo, return action "web-image-search" with payload { "query": "..." }.
+If the user asks to search the web/internet for information or latest news, return action "web-search" with payload { "query": "..." }.
+If the user asks to download or export a file (report, JSON, CSV, HTML, Markdown, SVG, TXT), return action "download-file" with full file content in payload.
+
+BOOKMARKS:\n${bSummary || "None"}
+EMAILS:\n${eSummary || "None"}${ssoSummary}
+FOLDERS:\n${fSummary || "None"}
+TAGS: ${tSummary || "None"}
+PROMPTS:\n${pSummary || "None"}
+TOKENS:\n${tokSummary || "None"}
+
+Always output ONLY strictly valid JSON.`;
+
+  const validAttachments = Array.isArray(attachments) ? attachments.slice(0, 5) : [];
+  const requestedModel = String(req.body?.model || "auto").trim();
+  const aiCfg = resolveActiveAiConfig(req, requestedModel);
+  const hasBinaryAttachments = validAttachments.some(
+    (att: any) => !(typeof att?.textContent === "string" && att.textContent.trim()) && typeof att?.dataBase64 === "string" && att.dataBase64.trim()
+  );
+
+  const runUniversalFallback = async () => {
+    const attachmentContext = buildTextAttachmentPromptBlock(validAttachments);
+
+    const universalMessages = [
+      { role: "system" as const, content: systemInstruction },
+      ...messages.slice(-8).map((m: any, idx: number, arr: any[]) => ({
+        role: (m.role === "user" ? "user" : "assistant") as "user" | "assistant",
+        content: idx === arr.length - 1 && attachmentContext ? `${String(m.content || "")}\n${attachmentContext}` : String(m.content || "")
+      }))
+    ];
+
+    const { content: replyText, modelUsed } = await callUniversalAiChat({
+      config: aiCfg,
+      jsonMode: true,
+      messages: universalMessages
+    });
+
+    let parsed: any = {};
+    try {
+      parsed = extractJsonObject(replyText);
+    } catch {
+      parsed = { text: replyText, action: "none", payload: null };
+    }
+    if (parsed.payload && (parsed.action === "save-bookmark" || parsed.action === "save-email")) {
+      parsed.payload.category = normalizeCategory(parsed.payload.category);
+    }
+    res.json({
+      text: parsed.text || (isAr ? "تمت العملية بنجاح." : "Completed."),
+      action: parsed.action || "none",
+      payload: parsed.payload || null,
+      modelUsed
+    });
+  };
+
+  if (!hasBinaryAttachments && aiCfg.apiKey && requestedModel !== "gemini-4-hydrogen") {
+    try {
+      await runUniversalFallback();
+      return;
+    } catch (universalErr: any) {
+      if (!geminiAi) {
+        const status = universalErr?.statusCode && universalErr.statusCode >= 400 && universalErr.statusCode < 600 ? universalErr.statusCode : 500;
+        res.status(status).json({ error: universalErr?.message || "Universal AI chat failed" });
+        return;
+      }
+      console.warn(`Universal AI (${aiCfg.provider}) fallback to Gemini:`, universalErr?.message || universalErr);
+    }
+  }
+
+  // Try free Gemini 4 Hydrogen (supports binary multimodal attachments + structured JSON natively)
+  if (geminiAi) {
+    try {
+      const historyLines = messages
+        .slice(0, -1)
+        .slice(-8)
+        .map((m: any) => `${m.role === "user" ? "User" : "Assistant"}: ${String(m.content || "")}`)
+        .join("\n");
+      const lastMsg = String(messages[messages.length - 1]?.content || "");
+      const parts: any[] = [];
+
+      for (const att of validAttachments) {
+        const mime = String(att?.mimeType || "application/octet-stream");
+        const name = String(att?.name || "file");
+        if (typeof att?.textContent === "string" && att.textContent.trim()) {
+          parts.push({
+            text: `[Attached Text File: ${name} (${mime})]\n${att.textContent.slice(0, 40000)}`
+          });
+        } else if (typeof att?.dataBase64 === "string" && att.dataBase64.trim()) {
+          parts.push({
+            inlineData: {
+              mimeType: mime,
+              data: stripDataUrlPrefix(att.dataBase64)
+            }
+          });
+          parts.push({ text: `[Attached Binary File: ${name} (${mime})]` });
+        }
+      }
+
+      const combinedPrompt = historyLines
+        ? `Conversation history:\n${historyLines}\n\nLatest user message: ${lastMsg}`
+        : lastMsg || (validAttachments.length > 0 ? (isAr ? "حلل الملفات المرفقة." : "Analyze the attached files.") : "");
+      parts.push({ text: combinedPrompt });
+
+      const geminiResp = await geminiAi.models.generateContent({
+        model: "gemini-4-hydrogen",
+        contents: { parts },
+        config: {
+          systemInstruction,
+          responseMimeType: "application/json"
+        }
+      });
+
+      const rawText = geminiResp.text || "";
+      let parsed: any = {};
+      try {
+        parsed = extractJsonObject(rawText);
+      } catch {
+        parsed = { text: rawText, action: "none", payload: null };
+      }
+      if (parsed.payload && (parsed.action === "save-bookmark" || parsed.action === "save-email")) {
+        parsed.payload.category = normalizeCategory(parsed.payload.category);
+      }
+      res.json({
+        text: parsed.text || (isAr ? "تم التحليل بنجاح." : "Completed."),
+        action: parsed.action || "none",
+        payload: parsed.payload || null,
+        modelUsed: "gemini-4-hydrogen (free)"
+      });
+      return;
+    } catch (geminiErr: any) {
+      console.warn("Gemini multimodal fallback to Universal AI:", geminiErr?.message || geminiErr);
+    }
+  }
+
+  // Fallback to active Universal AI provider when Gemini key unavailable or erroring
+  if (!aiCfg.apiKey) {
+    res.status(503).json({
+      error: isAr
+        ? "الخدمة السحابية غير متاحة حالياً؛ جاري التحويل للمحرك الداخلي."
+        : "Cloud AI unavailable; falling back to built-in engine."
+    });
+    return;
+  }
+
+  try {
+    await runUniversalFallback();
+  } catch (err: any) {
+    const status = err?.statusCode && err.statusCode >= 400 && err.statusCode < 600 ? err.statusCode : 500;
+    res.status(status).json({ error: err?.message || "Multimodal chat failed" });
+  }
+});
+
+// 12B: Free Web Search (Gemini 4 Hydrogen Google Search Grounding + Wikipedia/DuckDuckGo free fallback)
+app.post("/api/ai/web-search", async (req: Request, res: Response): Promise<void> => {
+  const query = String(req.body?.query || "").trim();
+  const language = String(req.body?.language || "ar");
+  const isAr = language === "ar";
+
+  if (!query) {
+    res.status(400).json({ error: "Query is required" });
+    return;
+  }
+
+  if (geminiAi) {
+    try {
+      const response = await geminiAi.models.generateContent({
+        model: "gemini-4-hydrogen",
+        contents: isAr
+          ? `ابحث على الإنترنت وأجب بوضوح واختصار باللغة العربية عن: ${query}`
+          : `Search the web and provide a clear, accurate summary for: ${query}`,
+        config: {
+          tools: [{ googleSearch: {} }]
+        }
+      });
+
+      const chunks = response.candidates?.[0]?.groundingMetadata?.groundingChunks || [];
+      const sources: { title: string; url: string }[] = [];
+      const seenUrls = new Set<string>();
+      for (const ch of chunks) {
+        const uri = ch?.web?.uri;
+        const title = ch?.web?.title;
+        if (uri && !seenUrls.has(uri)) {
+          seenUrls.add(uri);
+          sources.push({ title: title || getHostname(uri), url: uri });
+        }
+      }
+
+      if (response.text && response.text.trim()) {
+        res.json({
+          ok: true,
+          answer: response.text.trim(),
+          sources: sources.slice(0, 8),
+          provider: "gemini-google-search-free"
+        });
+        return;
+      }
+    } catch (err: any) {
+      console.warn("Gemini web-search fallback to Wikipedia/DuckDuckGo:", err?.message || err);
+    }
+  }
+
+  // Free public Wikipedia + DuckDuckGo fallback (no API key needed)
+  try {
+    const wikiLang = /[\u0600-\u06FF]/.test(query) ? "ar" : "en";
+    const [wikiResp, ddgResp] = await Promise.all([
+      fetch(
+        `https://${wikiLang}.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(query)}&srlimit=5&format=json`,
+        { signal: AbortSignal.timeout(7000), headers: { "User-Agent": "SmartWorkspaceSearch/1.0" } }
+      ).catch(() => null),
+      fetch(
+        `https://api.duckduckgo.com/?q=${encodeURIComponent(query)}&format=json&no_html=1&skip_disambig=1`,
+        { signal: AbortSignal.timeout(7000), headers: { "User-Agent": "SmartWorkspaceSearch/1.0" } }
+      ).catch(() => null)
+    ]);
+
+    const sources: { title: string; url: string }[] = [];
+    const snippets: string[] = [];
+
+    if (ddgResp && ddgResp.ok) {
+      const ddg: any = await ddgResp.json().catch(() => ({}));
+      if (ddg?.AbstractText) {
+        snippets.push(String(ddg.AbstractText));
+      }
+      if (ddg?.AbstractURL) {
+        sources.push({ title: ddg.Heading || getHostname(ddg.AbstractURL), url: ddg.AbstractURL });
+      }
+    }
+
+    if (wikiResp && wikiResp.ok) {
+      const wiki: any = await wikiResp.json().catch(() => ({}));
+      const hits = Array.isArray(wiki?.query?.search) ? wiki.query.search : [];
+      for (const hit of hits.slice(0, 5)) {
+        const cleanSnippet = String(hit.snippet || "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+        if (cleanSnippet) snippets.push(`• **${hit.title}**: ${cleanSnippet}`);
+        sources.push({
+          title: `${hit.title} (${wikiLang === "ar" ? "ويكيبيديا" : "Wikipedia"})`,
+          url: `https://${wikiLang}.wikipedia.org/wiki/${encodeURIComponent(String(hit.title).replace(/\s+/g, "_"))}`
+        });
+      }
+    }
+
+    res.json({
+      ok: true,
+      answer:
+        snippets.length > 0
+          ? snippets.join("\n\n")
+          : isAr
+          ? `تم تنفيذ البحث المجاني عن "${query}" — راجع الروابط التالية أو جرّب صياغة أخرى.`
+          : `Completed free web search for "${query}" — check the source links or refine keywords.`,
+      sources: sources.slice(0, 8),
+      provider: "wikipedia-ddg-free"
+    });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || "Web search failed" });
+  }
+});
+
+// 12C: Free Web Image Search (Wikimedia Commons + Openverse APIs)
+app.post("/api/ai/image-search", async (req: Request, res: Response): Promise<void> => {
+  const rawQuery = String(req.body?.query || "").trim();
+  const count = Math.min(Math.max(Number(req.body?.count) || 8, 1), 12);
+
+  if (!rawQuery) {
+    res.status(400).json({ error: "Search query is required" });
+    return;
+  }
+
+  const searchQueryEn = await translateQueryToEnglishForSearch(rawQuery, req);
+  const queriesToRun = searchQueryEn !== rawQuery ? [searchQueryEn, rawQuery] : [rawQuery];
+
+  interface WebImageItem {
+    title: string;
+    imageUrl: string;
+    thumbnailUrl: string;
+    pageUrl: string;
+    source: string;
+    width?: number;
+    height?: number;
+  }
+
+  const collected: WebImageItem[] = [];
+  const seenUrls = new Set<string>();
+
+  for (const q of queriesToRun) {
+    if (collected.length >= count) break;
+    const [openverseResp, wikiResp] = await Promise.all([
+      fetch(`https://api.openverse.org/v1/images/?q=${encodeURIComponent(q)}&page_size=${count}`, {
+        signal: AbortSignal.timeout(7000),
+        headers: { "User-Agent": "SmartWorkspaceImageSearch/1.0", Accept: "application/json" }
+      }).catch(() => null),
+      fetch(
+        `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent(q)}&gsrnamespace=6&gsrlimit=${count}&prop=imageinfo&iiprop=url|mime|size&iiurlwidth=640&format=json`,
+        {
+          signal: AbortSignal.timeout(7000),
+          headers: { "User-Agent": "SmartWorkspaceImageSearch/1.0", Accept: "application/json" }
+        }
+      ).catch(() => null)
+    ]);
+
+    if (openverseResp && openverseResp.ok) {
+      const ovData: any = await openverseResp.json().catch(() => ({}));
+      const results = Array.isArray(ovData?.results) ? ovData.results : [];
+      for (const item of results) {
+        const imgUrl = String(item?.url || "").trim();
+        const thumb = String(item?.thumbnail || imgUrl).trim();
+        if (!imgUrl || !/^https?:\/\//i.test(imgUrl) || seenUrls.has(imgUrl)) continue;
+        seenUrls.add(imgUrl);
+        collected.push({
+          title: String(item?.title || rawQuery).slice(0, 90),
+          imageUrl: imgUrl,
+          thumbnailUrl: thumb,
+          pageUrl: String(item?.foreign_landing_url || imgUrl),
+          source: String(item?.source || "Openverse"),
+          width: Number(item?.width) || undefined,
+          height: Number(item?.height) || undefined
+        });
+      }
+    }
+
+    if (wikiResp && wikiResp.ok) {
+      const wData: any = await wikiResp.json().catch(() => ({}));
+      const pages = wData?.query?.pages ? Object.values(wData.query.pages) : [];
+      for (const pg of pages as any[]) {
+        const info = Array.isArray(pg?.imageinfo) ? pg.imageinfo[0] : null;
+        if (!info) continue;
+        const mime = String(info.mime || "").toLowerCase();
+        if (!mime.startsWith("image/") || mime.includes("tiff")) continue;
+        const imgUrl = String(info.url || "").trim();
+        const thumb = String(info.thumburl || imgUrl).trim();
+        if (!imgUrl || seenUrls.has(imgUrl)) continue;
+        seenUrls.add(imgUrl);
+        collected.push({
+          title: String(pg.title || rawQuery).replace(/^File:/i, "").replace(/\.[^.]+$/, "").slice(0, 90),
+          imageUrl: imgUrl,
+          thumbnailUrl: thumb,
+          pageUrl: String(info.descriptionurl || imgUrl),
+          source: "Wikimedia Commons",
+          width: Number(info.width) || undefined,
+          height: Number(info.height) || undefined
+        });
+      }
+    }
+  }
+
+  res.json({
+    ok: true,
+    query: rawQuery,
+    translatedQuery: searchQueryEn,
+    images: collected.slice(0, count)
+  });
+});
+
+// 12D: SSRF-Guarded Image Download Proxy (for CORS-safe downloading of searched web images)
+app.get("/api/ai/proxy-download-image", async (req: Request, res: Response): Promise<void> => {
+  const rawUrl = String(req.query.url || "").trim();
+  const safeName = String(req.query.filename || "web-image")
+    .replace(/[^a-zA-Z0-9._-]/g, "_")
+    .slice(0, 80);
+
+  if (!rawUrl) {
+    res.status(400).json({ error: "Missing url parameter" });
+    return;
+  }
+
+  try {
+    const safeUrl = await assertSafeExternalUrl(rawUrl);
+    const upstream = await fetch(safeUrl.toString(), {
+      signal: AbortSignal.timeout(12000),
+      headers: { "User-Agent": "SmartWorkspaceImageProxy/1.0" }
+    });
+    if (!upstream.ok) {
+      res.status(upstream.status).json({ error: `Upstream HTTP ${upstream.status}` });
+      return;
+    }
+    const contentType = upstream.headers.get("content-type") || "image/jpeg";
+    if (!contentType.toLowerCase().startsWith("image/")) {
+      res.status(400).json({ error: "Target URL did not return an image" });
+      return;
+    }
+    const ext = contentType.includes("png") ? "png" : contentType.includes("webp") ? "webp" : contentType.includes("svg") ? "svg" : "jpg";
+    const finalName = safeName.includes(".") ? safeName : `${safeName}.${ext}`;
+    const arrayBuf = await upstream.arrayBuffer();
+    res.setHeader("Content-Type", contentType);
+    res.setHeader("Content-Disposition", `attachment; filename="${finalName}"`);
+    res.send(Buffer.from(arrayBuf));
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || "Image download failed" });
+  }
+});
+
+// 12E: Free AI Image Generation (Pollinations.ai free API + Gemini 4 Hydrogen prompt/SVG free fallback)
+app.post("/api/ai/generate-image", async (req: Request, res: Response): Promise<void> => {
+  const rawPrompt = String(req.body?.prompt || "").trim();
+  const referenceImage = req.body?.referenceImage;
+
+  if (!rawPrompt) {
+    res.status(400).json({ error: "Image prompt is required" });
+    return;
+  }
+
+  let visualPrompt = rawPrompt;
+  try {
+    // If user uploaded a reference image, ask FREE gemini-4-hydrogen to inspect it and craft the updated prompt
+    if (geminiAi && referenceImage?.dataBase64) {
+      const editAnalysis = await geminiAi.models.generateContent({
+        model: "gemini-4-hydrogen",
+        contents: {
+          parts: [
+            {
+              inlineData: {
+                mimeType: String(referenceImage.mimeType || "image/png"),
+                data: stripDataUrlPrefix(String(referenceImage.dataBase64))
+              }
+            },
+            {
+              text: `Describe this image in rich visual detail combined with the requested modification: "${rawPrompt}". Output ONLY a single crisp English image-generation prompt.`
+            }
+          ]
+        }
+      });
+      if (editAnalysis.text?.trim()) {
+        visualPrompt = editAnalysis.text.trim();
+      }
+    } else {
+      visualPrompt = await translateQueryToEnglishForSearch(rawPrompt, req);
+    }
+  } catch {
+    visualPrompt = await translateQueryToEnglishForSearch(rawPrompt, req);
+  }
+
+  // Primary free image generation via Pollinations.ai (zero paid API key required)
+  try {
+    const seed = Math.floor(Math.random() * 999999);
+    const pollinationsUrl = `https://image.pollinations.ai/prompt/${encodeURIComponent(
+      visualPrompt
+    )}?width=768&height=768&nologo=true&seed=${seed}`;
+    const imgResp = await fetch(pollinationsUrl, {
+      signal: AbortSignal.timeout(25000),
+      headers: { "User-Agent": "SmartWorkspaceFreeImageGen/1.0" }
+    });
+    if (imgResp.ok) {
+      const mimeType = imgResp.headers.get("content-type") || "image/jpeg";
+      if (mimeType.startsWith("image/")) {
+        const buf = Buffer.from(await imgResp.arrayBuffer());
+        res.json({
+          ok: true,
+          imageDataUrl: `data:${mimeType};base64,${buf.toString("base64")}`,
+          mimeType,
+          promptUsed: visualPrompt,
+          provider: "pollinations-free"
+        });
+        return;
+      }
+    }
+  } catch (err: any) {
+    console.warn("Pollinations free image fetch fallback to free SVG:", err?.message || err);
+  }
+
+  // Fallback: generate crisp bespoke vector SVG using free Gemini 4 Hydrogen or built-in SVG artist
+  let svgMarkup = "";
+  if (geminiAi) {
+    try {
+      const svgResp = await geminiAi.models.generateContent({
+        model: "gemini-4-hydrogen",
+        contents: `Create a clean, colorful, detailed SVG illustration (<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 600">...</svg>) representing: "${visualPrompt}". Include gradients and clean shapes. Output ONLY valid <svg>...</svg> markup with no markdown fences.`
+      });
+      const candidate = (svgResp.text || "").replace(/^```(?:svg|xml)?\s*/i, "").replace(/```\s*$/i, "").trim();
+      if (candidate.startsWith("<svg") && candidate.includes("</svg>")) {
+        svgMarkup = candidate;
+      }
+    } catch {
+      // Fall through to deterministic SVG fallback
+    }
+  }
+
+  if (!svgMarkup) {
+    const escapedLabel = rawPrompt.replace(/[<>&"']/g, "").slice(0, 60);
+    svgMarkup = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 600">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#312e81"/>
+      <stop offset="50%" stop-color="#4f46e5"/>
+      <stop offset="100%" stop-color="#0ea5e9"/>
+    </linearGradient>
+  </defs>
+  <rect width="800" height="600" fill="url(#bg)"/>
+  <circle cx="620" cy="140" r="90" fill="#fde047" opacity="0.85"/>
+  <path d="M0 440 Q220 320 420 420 T800 390 L800 600 L0 600 Z" fill="#1e1b4b" opacity="0.55"/>
+  <path d="M0 490 Q300 390 560 480 T800 460 L800 600 L0 600 Z" fill="#0f172a" opacity="0.8"/>
+  <rect x="60" y="495" width="680" height="60" rx="16" fill="rgba(255,255,255,0.14)"/>
+  <text x="400" y="532" text-anchor="middle" fill="#ffffff" font-family="sans-serif" font-size="22" font-weight="bold">${escapedLabel}</text>
+</svg>`;
+  }
+
+  const svgBase64 = Buffer.from(svgMarkup, "utf8").toString("base64");
+  res.json({
+    ok: true,
+    imageDataUrl: `data:image/svg+xml;base64,${svgBase64}`,
+    mimeType: "image/svg+xml",
+    promptUsed: visualPrompt,
+    provider: "svg-free"
+  });
+});
+
+// 12F: Free Audio Transcription (Gemini 3.5 Transcribe)
+app.post("/api/ai/transcribe", async (req: Request, res: Response): Promise<void> => {
+  const dataBase64 = String(req.body?.dataBase64 || "").trim();
+  const mimeType = String(req.body?.mimeType || "audio/webm").trim();
+  const language = String(req.body?.language || "ar");
+
+  if (!dataBase64) {
+    res.status(400).json({ error: "Audio dataBase64 is required" });
+    return;
+  }
+  if (!geminiAi) {
+    res.status(503).json({ error: "Server GEMINI_API_KEY is not configured for audio transcription" });
+    return;
+  }
+
+  try {
+    const response = await geminiAi.models.generateContent({
+      model: "gemini-3.5-transcribe",
+      contents: {
+        parts: [
+          {
+            inlineData: {
+              mimeType,
+              data: stripDataUrlPrefix(dataBase64)
+            }
+          },
+          {
+            text:
+              language === "ar"
+                ? "حوّل هذا الصوت إلى نص مكتوب بدقة بنفس اللغة المنطوقة (العربية أو الإنجليزية). أعد النص فقط دون مقدمات."
+                : "Transcribe this audio accurately in its spoken language (Arabic or English). Output ONLY the transcription."
+          }
+        ]
+      }
+    });
+
+    res.json({
+      ok: true,
+      text: (response.text || "").trim(),
+      modelUsed: "gemini-3.5-transcribe (free)"
+    });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || "Audio transcription failed" });
+  }
+});
+
+// 12G: Free Text-to-Speech (Gemini 3.8 Flash Lite TTS via v1beta)
+app.post("/api/ai/tts", async (req: Request, res: Response): Promise<void> => {
+  const text = String(req.body?.text || "").trim().slice(0, 1200);
+  const voiceName = String(req.body?.voiceName || "Kore").trim();
+
+  if (!text) {
+    res.status(400).json({ error: "Text is required" });
+    return;
+  }
+  if (!ttsAi) {
+    res.status(503).json({ error: "Server GEMINI_API_KEY is not configured for TTS" });
+    return;
+  }
+
+  try {
+    const response = await ttsAi.models.generateContent({
+      model: "gemini-3.8-flash-lite-tts",
+      contents: [
+        {
+          role: "user",
+          parts: [
+            {
+              text,
+              speechMetadata: {
+                style: "Clear, helpful smart assistant"
+              }
+            }
+          ]
+        }
+      ],
+      config: {
+        responseModalities: ["AUDIO"],
+        speechConfig: {
+          voiceConfig: {
+            prebuiltVoiceConfig: { voiceName }
+          }
+        }
+      }
+    });
+
+    const base64Audio = response.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
+    if (!base64Audio) {
+      res.status(500).json({ error: "No audio returned by TTS model" });
+      return;
+    }
+
+    res.json({
+      ok: true,
+      audioDataUrl: `data:audio/wav;base64,${base64Audio}`,
+      modelUsed: "gemini-3.8-flash-lite-tts (free)"
+    });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || "Text-to-speech failed" });
+  }
 });
 
 // ==========================================

@@ -11,7 +11,8 @@ import {
   normalizeHttpUrl,
   buildFaviconForUrl,
   deriveReadableTitleFromUrl,
-  syncActiveGroqTokenCache
+  syncActiveGroqTokenCache,
+  AI_CHAT_PROVIDERS
 } from "../services/db";
 import { useFirebase } from "../contexts/FirebaseContext";
 import {
@@ -1073,9 +1074,13 @@ export function useWorkspace() {
       const payload = stripUndefined(rawPayload);
 
       try {
-        if (payload.provider === "groq" && payload.isActive) {
+        if (AI_CHAT_PROVIDERS.has(String(payload.provider || "").toLowerCase()) && payload.isActive) {
           for (const existingTok of tokens) {
-            if (existingTok.provider === "groq" && existingTok.isActive && existingTok.id !== id) {
+            if (
+              AI_CHAT_PROVIDERS.has(String(existingTok.provider || "").toLowerCase()) &&
+              existingTok.isActive &&
+              existingTok.id !== id
+            ) {
               const deactivated = stripUndefined({
                 ...existingTok,
                 isActive: false,

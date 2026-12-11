@@ -7,6 +7,7 @@ import React, { useState, useEffect } from "react";
 import { ApiToken, ApiTokenEnvironment, ApiTokenProvider } from "../types";
 import { useLanguage } from "../contexts/LanguageContext";
 import { AIService } from "../services/api";
+import { AI_CHAT_PROVIDERS, inferAiProviderFromKey } from "../services/db";
 import { trackedFetch } from "../services/telemetry";
 import {
   KeyRound,
@@ -47,44 +48,111 @@ const PROVIDER_META: Record<
     label: string;
     defaultBaseUrl: string;
     defaultModel: string;
+    suggestedModels?: string[];
     badgeClass: string;
     keysPortalUrl: string;
   }
 > = {
   groq: {
-    label: "Groq Cloud AI",
+    label: "Groq Cloud (Free)",
     defaultBaseUrl: "https://api.groq.com/openai/v1",
     defaultModel: "openai/gpt-oss-120b",
+    suggestedModels: ["openai/gpt-oss-120b", "openai/gpt-oss-20b", "qwen/qwen3.8-27b", "allam-2-7b"],
     badgeClass: "bg-orange-100 text-orange-700 dark:bg-orange-950/50 dark:text-orange-300",
     keysPortalUrl: "https://console.groq.com/keys"
+  },
+  openrouter: {
+    label: "OpenRouter (:free)",
+    defaultBaseUrl: "https://openrouter.ai/api/v1",
+    defaultModel: "meta-llama/llama-3.3-70b-instruct:free",
+    suggestedModels: [
+      "meta-llama/llama-3.3-70b-instruct:free",
+      "google/gemma-3-27b-it:free",
+      "qwen/qwen3-coder:free",
+      "deepseek/deepseek-r1-0528:free"
+    ],
+    badgeClass: "bg-violet-100 text-violet-700 dark:bg-violet-950/50 dark:text-violet-300",
+    keysPortalUrl: "https://openrouter.ai/keys"
+  },
+  huggingface: {
+    label: "Hugging Face (Free)",
+    defaultBaseUrl: "https://router.huggingface.co/v1",
+    defaultModel: "Qwen/Qwen2.5-72B-Instruct",
+    suggestedModels: ["Qwen/Qwen2.5-72B-Instruct", "meta-llama/Llama-3.3-70B-Instruct", "mistralai/Mistral-7B-Instruct-v0.3"],
+    badgeClass: "bg-yellow-100 text-yellow-800 dark:bg-yellow-950/50 dark:text-yellow-300",
+    keysPortalUrl: "https://huggingface.co/settings/tokens"
+  },
+  github: {
+    label: "GitHub Models (Free)",
+    defaultBaseUrl: "https://models.inference.ai.azure.com",
+    defaultModel: "gpt-4o-mini",
+    suggestedModels: ["gpt-4o-mini", "gpt-4o", "Meta-Llama-3.1-70B-Instruct", "Mistral-small"],
+    badgeClass: "bg-slate-200 text-slate-800 dark:bg-slate-800 dark:text-slate-200",
+    keysPortalUrl: "https://github.com/settings/tokens"
+  },
+  cerebras: {
+    label: "Cerebras (Free)",
+    defaultBaseUrl: "https://api.cerebras.ai/v1",
+    defaultModel: "llama-3.3-70b",
+    suggestedModels: ["llama-3.3-70b", "llama3.1-8b", "qwen-3-32b"],
+    badgeClass: "bg-cyan-100 text-cyan-700 dark:bg-cyan-950/50 dark:text-cyan-300",
+    keysPortalUrl: "https://cloud.cerebras.ai/"
+  },
+  sambanova: {
+    label: "SambaNova (Free)",
+    defaultBaseUrl: "https://api.sambanova.ai/v1",
+    defaultModel: "Meta-Llama-3.3-70B-Instruct",
+    suggestedModels: ["Meta-Llama-3.3-70B-Instruct", "DeepSeek-R1-Distill-Llama-70B", "Qwen2.5-72B-Instruct"],
+    badgeClass: "bg-fuchsia-100 text-fuchsia-700 dark:bg-fuchsia-950/50 dark:text-fuchsia-300",
+    keysPortalUrl: "https://cloud.sambanova.ai/apis"
+  },
+  mistral: {
+    label: "Mistral AI (Free Tier)",
+    defaultBaseUrl: "https://api.mistral.ai/v1",
+    defaultModel: "mistral-small-latest",
+    suggestedModels: ["mistral-small-latest", "open-mistral-nemo"],
+    badgeClass: "bg-rose-100 text-rose-700 dark:bg-rose-950/50 dark:text-rose-300",
+    keysPortalUrl: "https://console.mistral.ai/api-keys/"
+  },
+  together: {
+    label: "Together AI (Free)",
+    defaultBaseUrl: "https://api.together.xyz/v1",
+    defaultModel: "meta-llama/Llama-3.3-70B-Instruct-Turbo-Free",
+    suggestedModels: ["meta-llama/Llama-3.3-70B-Instruct-Turbo-Free", "deepseek-ai/DeepSeek-R1-Distill-Llama-70B-free"],
+    badgeClass: "bg-sky-100 text-sky-700 dark:bg-sky-950/50 dark:text-sky-300",
+    keysPortalUrl: "https://api.together.xyz/settings/api-keys"
+  },
+  deepseek: {
+    label: "DeepSeek API",
+    defaultBaseUrl: "https://api.deepseek.com/v1",
+    defaultModel: "deepseek-chat",
+    suggestedModels: ["deepseek-chat", "deepseek-reasoner"],
+    badgeClass: "bg-blue-100 text-blue-700 dark:bg-blue-950/50 dark:text-blue-300",
+    keysPortalUrl: "https://platform.deepseek.com/api_keys"
+  },
+  cohere: {
+    label: "Cohere (Free Trial)",
+    defaultBaseUrl: "https://api.cohere.ai/compatibility/v1",
+    defaultModel: "command-r-plus",
+    suggestedModels: ["command-r-plus", "command-r"],
+    badgeClass: "bg-teal-100 text-teal-700 dark:bg-teal-950/50 dark:text-teal-300",
+    keysPortalUrl: "https://dashboard.cohere.com/api-keys"
   },
   openai: {
     label: "OpenAI API",
     defaultBaseUrl: "https://api.openai.com/v1",
     defaultModel: "gpt-4o-mini",
+    suggestedModels: ["gpt-4o-mini", "gpt-4o"],
     badgeClass: "bg-emerald-100 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300",
     keysPortalUrl: "https://platform.openai.com/api-keys"
   },
   anthropic: {
     label: "Anthropic Claude",
     defaultBaseUrl: "https://api.anthropic.com/v1",
-    defaultModel: "claude-3-5-sonnet-latest",
+    defaultModel: "claude-3-5-haiku-latest",
+    suggestedModels: ["claude-3-5-haiku-latest", "claude-3-5-sonnet-latest"],
     badgeClass: "bg-amber-100 text-amber-700 dark:bg-amber-950/50 dark:text-amber-300",
     keysPortalUrl: "https://console.anthropic.com/settings/keys"
-  },
-  huggingface: {
-    label: "Hugging Face",
-    defaultBaseUrl: "https://huggingface.co/api",
-    defaultModel: "",
-    badgeClass: "bg-yellow-100 text-yellow-800 dark:bg-yellow-950/50 dark:text-yellow-300",
-    keysPortalUrl: "https://huggingface.co/settings/tokens"
-  },
-  github: {
-    label: "GitHub Token",
-    defaultBaseUrl: "https://api.github.com",
-    defaultModel: "",
-    badgeClass: "bg-slate-200 text-slate-800 dark:bg-slate-800 dark:text-slate-200",
-    keysPortalUrl: "https://github.com/settings/tokens"
   },
   firebase: {
     label: "Firebase Key",
@@ -101,9 +169,9 @@ const PROVIDER_META: Record<
     keysPortalUrl: "https://supabase.com/dashboard/project/_/settings/api"
   },
   custom: {
-    label: "Custom API",
+    label: "Custom OpenAI API",
     defaultBaseUrl: "",
-    defaultModel: "",
+    defaultModel: "gpt-4o-mini",
     badgeClass: "bg-indigo-100 text-indigo-700 dark:bg-indigo-950/50 dark:text-indigo-300",
     keysPortalUrl: ""
   }
@@ -121,8 +189,12 @@ export function TokensVaultPage({ tokens, onSaveToken, onDeleteToken }: TokensVa
   const isAr = language === "ar";
 
   const [serverHealth, setServerHealth] = useState<{
+    aiConfigured: boolean;
     groqConfigured: boolean;
+    geminiConfigured: boolean;
     serverEnvConfigured: boolean;
+    activeProvider?: string;
+    activeModel?: string;
     defaultModel?: string;
   } | null>(null);
 
@@ -156,27 +228,29 @@ export function TokensVaultPage({ tokens, onSaveToken, onDeleteToken }: TokensVa
   };
 
   const refreshHealth = async () => {
-    const activeGroq = localStorage.getItem("sm_active_groq_token")?.trim() || "";
     try {
-      const headers: Record<string, string> = {};
-      if (activeGroq) headers["x-groq-api-key"] = activeGroq;
-      const res = await trackedFetch("/api/health", { headers }, "system");
-      const ct = res.headers.get("content-type") || "";
-      if (res.ok && ct.includes("application/json")) {
-        const data = await res.json();
-        setServerHealth({
-          groqConfigured: Boolean(data.groqConfigured),
-          serverEnvConfigured: Boolean(data.serverEnvConfigured),
-          defaultModel: data.defaultModel
-        });
-        return;
-      }
+      const health = await AIService.checkServerAiHealth();
+      setServerHealth({
+        aiConfigured: health.aiConfigured,
+        groqConfigured: health.groqConfigured,
+        geminiConfigured: health.geminiConfigured,
+        serverEnvConfigured: health.serverEnvConfigured,
+        activeProvider: health.activeProvider,
+        activeModel: health.activeModel,
+        defaultModel: health.activeModel
+      });
+      return;
     } catch {
-      // Fallback below when backend /api/health is unavailable
+      // Fallback below
     }
+    const cfg = AIService.getInlineAiConfig();
     setServerHealth({
-      groqConfigured: Boolean(activeGroq),
+      aiConfigured: Boolean(cfg.apiKey),
+      groqConfigured: cfg.provider === "groq" && Boolean(cfg.apiKey),
+      geminiConfigured: false,
       serverEnvConfigured: false,
+      activeProvider: cfg.provider,
+      activeModel: cfg.model,
       defaultModel: "openai/gpt-oss-120b"
     });
   };
@@ -202,9 +276,23 @@ export function TokensVaultPage({ tokens, onSaveToken, onDeleteToken }: TokensVa
   const handleProviderChange = (next: ApiTokenProvider) => {
     setProvider(next);
     if (!editingToken) {
-      setBaseUrl(PROVIDER_META[next].defaultBaseUrl);
-      setModel(PROVIDER_META[next].defaultModel);
-      setIsActive(next === "groq");
+      const meta = PROVIDER_META[next] || PROVIDER_META.custom;
+      setBaseUrl(meta.defaultBaseUrl);
+      setModel(meta.defaultModel);
+      setIsActive(AI_CHAT_PROVIDERS.has(next));
+    }
+  };
+
+  const handleTokenValueInput = (raw: string) => {
+    setTokenValue(raw);
+    if (!editingToken) {
+      const detected = inferAiProviderFromKey(raw) as ApiTokenProvider | null;
+      if (detected && PROVIDER_META[detected] && detected !== provider) {
+        setProvider(detected);
+        setBaseUrl(PROVIDER_META[detected].defaultBaseUrl);
+        setModel(PROVIDER_META[detected].defaultModel);
+        setIsActive(AI_CHAT_PROVIDERS.has(detected));
+      }
     }
   };
 
@@ -247,7 +335,7 @@ export function TokensVaultPage({ tokens, onSaveToken, onDeleteToken }: TokensVa
         model: model.trim() || undefined,
         environment,
         notes: notes.trim() || undefined,
-        isActive: provider === "groq" ? isActive : Boolean(editingToken?.isActive ?? false),
+        isActive: AI_CHAT_PROVIDERS.has(provider) ? isActive : Boolean(editingToken?.isActive ?? false),
         favorite: editingToken?.favorite ?? false,
         lastVerifiedAt: editingToken?.tokenValue === tokenValue.trim() ? editingToken.lastVerifiedAt : undefined,
         verifiedStatus: editingToken?.tokenValue === tokenValue.trim() ? editingToken.verifiedStatus : "untested",
@@ -301,19 +389,20 @@ export function TokensVaultPage({ tokens, onSaveToken, onDeleteToken }: TokensVa
     }
   };
 
-  const handleToggleGroqActive = async (tok: ApiToken) => {
+  const handleToggleAiActive = async (tok: ApiToken) => {
     await onSaveToken({
       ...tok,
       isActive: !tok.isActive
     });
+    const provLabel = (PROVIDER_META[tok.provider]?.label || tok.provider).toUpperCase();
     showToast(
       !tok.isActive
         ? isAr
-          ? `⚡ تم تفعيل "${tok.name}" لتشغيل ذكاء Groq في التطبيق!`
-          : `⚡ Activated "${tok.name}" for Groq AI across the app!`
+          ? `⚡ تم تفعيل "${tok.name}" (${provLabel}) كمحرك الذكاء الاصطناعي في كل خدمات التطبيق!`
+          : `⚡ Activated "${tok.name}" (${provLabel}) as the active AI engine!`
         : isAr
-        ? `تم إيقاف التفعيل المخصص للخزنة.`
-        : `Deactivated vault override.`
+        ? `تم إيقاف التفعيل المخصص للخزنة (سيعود للخدمات المجانية التلقائية).`
+        : `Deactivated vault AI override.`
     );
   };
 
@@ -328,7 +417,13 @@ export function TokensVaultPage({ tokens, onSaveToken, onDeleteToken }: TokensVa
     }
   };
 
-  const activeGroqToken = tokens.find((t) => t.provider === "groq" && t.isActive);
+  const activeAiToken = tokens.find(
+    (t) =>
+      t.isActive &&
+      t.tokenValue?.trim() &&
+      AI_CHAT_PROVIDERS.has(String(t.provider || "").toLowerCase()) &&
+      (t.provider !== "custom" || Boolean(t.baseUrl?.trim()))
+  );
   const validTokensCount = tokens.filter((t) => t.verifiedStatus === "valid").length;
 
   const filteredTokens = tokens.filter((t) => {
@@ -359,28 +454,34 @@ export function TokensVaultPage({ tokens, onSaveToken, onDeleteToken }: TokensVa
         <div className="space-y-2">
           <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-orange-500/15 border border-orange-400/30 text-xs font-bold text-orange-300">
             <Zap className="w-3.5 h-3.5" />
-            <span>{isAr ? "سجل التوكينات ومفاتيح API + محرك Groq" : "Tokens & API Keys Registry + Groq Engine"}</span>
+            <span>{isAr ? "خزنة كل مزودي الذكاء الاصطناعي المجانيين" : "Universal Free AI API & Tokens Registry"}</span>
           </div>
           <h1 className="text-2xl font-extrabold font-sans tracking-tight">
             {isAr ? "خزنة تسجيل وإدارة مفاتيح API والتوكينات" : "API Keys & Access Tokens Registry"}
           </h1>
           <p className="text-xs text-slate-300 max-w-2xl leading-relaxed font-sans">
             {isAr
-              ? "سجل واحفظ كافة مفاتيح API والتوكينات الخاصة بك (Groq، OpenAI، Claude، GitHub، Hugging Face، وغيرها)، اختبر صلاحيتها فعلياً عبر الخادم، وفعّل مفتاح Groq مباشرة لتشغيل الذكاء الاصطناعي في التطبيق."
-              : "Store, organize, verify live upstream validity, and manage API keys and developer tokens across Groq, OpenAI, GitHub, Hugging Face, and custom endpoints."}
+              ? "سجل وفعّل أي مفتاح ذكاء اصطناعي مجاني (Groq، OpenRouter، Hugging Face، GitHub Models، Cerebras، SambaNova، Mistral، Together، DeepSeek، Cohere، أو أي Custom API)، اختبر صلاحيته مباشرة، وفعّله ليعمل على كل خدمات التطبيق."
+              : "Register, test live, and activate any free AI API key (Groq, OpenRouter, Hugging Face, GitHub Models, Cerebras, SambaNova, Mistral, Together, or Custom OpenAI-compatible APIs) across every AI feature in the app."}
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-          <a
-            href="https://console.groq.com/keys"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="px-4 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 border border-white/15 text-xs font-bold flex items-center gap-1.5 transition"
-          >
-            <span>{isAr ? "إنشاء مفتاح Groq مجاني" : "Get Groq API Key"}</span>
-            <ExternalLink className="w-3.5 h-3.5" />
-          </a>
+          {(PROVIDER_META[provider]?.keysPortalUrl || "https://openrouter.ai/keys") && (
+            <a
+              href={PROVIDER_META[provider]?.keysPortalUrl || "https://openrouter.ai/keys"}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="px-4 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 border border-white/15 text-xs font-bold flex items-center gap-1.5 transition"
+            >
+              <span>
+                {isAr
+                  ? `احصل على مفتاح ${PROVIDER_META[provider]?.label || "AI"} مجاناً`
+                  : `Get Free ${PROVIDER_META[provider]?.label || "AI"} Key`}
+              </span>
+              <ExternalLink className="w-3.5 h-3.5" />
+            </a>
+          )}
           <button
             type="button"
             onClick={() => {
@@ -403,28 +504,33 @@ export function TokensVaultPage({ tokens, onSaveToken, onDeleteToken }: TokensVa
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
         <div className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 rounded-2xl p-4 shadow-sm">
           <div className="flex items-center justify-between text-xs text-gray-500 mb-1">
-            <span>{isAr ? "حالة محرك الذكاء (Groq)" : "Groq AI Engine Status"}</span>
-            {serverHealth?.groqConfigured ? (
+            <span>{isAr ? "محرك الذكاء النشط حالياً" : "Active AI Engine"}</span>
+            {serverHealth?.aiConfigured || serverHealth?.groqConfigured ? (
               <ShieldCheck className="w-4 h-4 text-emerald-500" />
             ) : (
               <AlertTriangle className="w-4 h-4 text-amber-500" />
             )}
           </div>
           <p className="text-sm font-extrabold text-gray-900 dark:text-white">
-            {activeGroqToken
+            {activeAiToken
               ? isAr
-                ? `مفعّل من السجل (${activeGroqToken.name})`
-                : `Active via Vault (${activeGroqToken.name})`
+                ? `مفعّل من السجل: ${activeAiToken.name} (${PROVIDER_META[activeAiToken.provider]?.label || activeAiToken.provider})`
+                : `Active via Vault: ${activeAiToken.name}`
+              : serverHealth?.geminiConfigured
+              ? isAr
+                ? "الخدمات السحابية المجانية جاهزة (أو فعّل أي مفتاح خاص بك)"
+                : "Server Free AI Ready (or activate any API key)"
               : serverHealth?.serverEnvConfigured
               ? isAr
-                ? "مفعّل من متغيرات الخادم (GROQ_API_KEY)"
-                : "Active via Server GROQ_API_KEY"
+                ? "مفعّل من متغيرات الخادم"
+                : "Active via Server Env Key"
               : isAr
-              ? "بانتظار تسجيل وتفعيل مفتاح Groq"
-              : "Awaiting Groq API Key"}
+              ? "بانتظار تفعيل أي مفتاح مجاني (أو يعمل بالمحرك الداخلي)"
+              : "Awaiting API key (Local Engine ready)"}
           </p>
           <p className="text-[11px] text-gray-400 mt-1 font-mono">
-            Model: {serverHealth?.defaultModel || "openai/gpt-oss-120b"}
+            Provider: {activeAiToken?.provider || serverHealth?.activeProvider || "auto"} · Model:{" "}
+            {activeAiToken?.model || serverHealth?.activeModel || "auto"}
           </p>
         </div>
 
@@ -545,8 +651,8 @@ export function TokensVaultPage({ tokens, onSaveToken, onDeleteToken }: TokensVa
                 type={showFormSecret ? "text" : "password"}
                 dir="ltr"
                 value={tokenValue}
-                onChange={(e) => setTokenValue(e.target.value)}
-                placeholder={provider === "groq" ? "gsk_..." : "Paste secret token or API key..."}
+                onChange={(e) => handleTokenValueInput(e.target.value)}
+                placeholder="gsk_... / sk-or-... / hf_... / github_pat_... / csk-..."
                 className="w-full pl-3.5 pr-10 py-2.5 rounded-xl border border-gray-200 dark:border-gray-800 bg-gray-50 dark:bg-gray-950 text-gray-900 dark:text-white font-mono focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
               />
               <button
@@ -571,9 +677,7 @@ export function TokensVaultPage({ tokens, onSaveToken, onDeleteToken }: TokensVa
                 value={baseUrl}
                 onChange={(e) => setBaseUrl(e.target.value)}
                 placeholder={
-                  provider === "supabase"
-                    ? "https://your-project-id.supabase.co"
-                    : "https://api.groq.com/openai/v1"
+                  PROVIDER_META[provider]?.defaultBaseUrl || "https://api.example.com/v1"
                 }
                 className="w-full px-3.5 py-2.5 rounded-xl border border-gray-200 dark:border-gray-800 bg-gray-50 dark:bg-gray-950 text-gray-900 dark:text-white font-mono focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
               />
@@ -588,17 +692,12 @@ export function TokensVaultPage({ tokens, onSaveToken, onDeleteToken }: TokensVa
                 dir="ltr"
                 value={model}
                 onChange={(e) => setModel(e.target.value)}
-                placeholder="openai/gpt-oss-120b"
+                placeholder={PROVIDER_META[provider]?.defaultModel || "model-id"}
                 className="w-full px-3.5 py-2.5 rounded-xl border border-gray-200 dark:border-gray-800 bg-gray-50 dark:bg-gray-950 text-gray-900 dark:text-white font-mono focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
               />
-              {provider === "groq" && (
+              {PROVIDER_META[provider]?.suggestedModels && PROVIDER_META[provider].suggestedModels!.length > 0 && (
                 <div className="flex flex-wrap gap-1.5 pt-1" dir="ltr">
-                  {[
-                    "openai/gpt-oss-120b",
-                    "openai/gpt-oss-20b",
-                    "qwen/qwen3.8-27b",
-                    "allam-2-7b"
-                  ].map((freeModelId) => (
+                  {PROVIDER_META[provider].suggestedModels!.map((freeModelId) => (
                     <button
                       key={freeModelId}
                       type="button"
@@ -630,7 +729,7 @@ export function TokensVaultPage({ tokens, onSaveToken, onDeleteToken }: TokensVa
             />
           </div>
 
-          {provider === "groq" && (
+          {AI_CHAT_PROVIDERS.has(provider) && (
             <label className="flex items-center gap-2.5 p-3 rounded-xl bg-orange-50/70 dark:bg-orange-950/20 border border-orange-200/70 dark:border-orange-900/50 cursor-pointer text-xs">
               <input
                 type="checkbox"
@@ -640,8 +739,8 @@ export function TokensVaultPage({ tokens, onSaveToken, onDeleteToken }: TokensVa
               />
               <span className="font-bold text-orange-900 dark:text-orange-200">
                 {isAr
-                  ? "تفعيل هذا المفتاح فوراً لتشغيل جميع ميزات الذكاء الاصطناعي عبر Groq في التطبيق"
-                  : "Activate this key to power all Groq AI features across the workspace"}
+                  ? `تفعيل هذا المفتاح فوراً لتشغيل كل خدمات الذكاء الاصطناعي (${PROVIDER_META[provider]?.label || provider})`
+                  : `Activate this key as the active AI engine (${PROVIDER_META[provider]?.label || provider})`}
               </span>
             </label>
           )}
@@ -691,7 +790,7 @@ export function TokensVaultPage({ tokens, onSaveToken, onDeleteToken }: TokensVa
         </div>
 
         <div className="flex items-center gap-1.5 overflow-x-auto w-full md:w-auto pb-1 md:pb-0">
-          {["all", "groq", "openai", "anthropic", "huggingface", "github", "firebase", "supabase", "custom"].map((prov) => (
+          {(["all", ...Object.keys(PROVIDER_META)] as const).map((prov) => (
             <button
               key={prov}
               type="button"
@@ -723,14 +822,15 @@ export function TokensVaultPage({ tokens, onSaveToken, onDeleteToken }: TokensVa
           </h3>
           <p className="text-xs text-gray-400 max-w-md mx-auto">
             {isAr
-              ? "أضف مفتاح Groq أو أي توكنات تطوير خاصة بك هنا لإدارتها واختبارها وتفعيلها بأمان."
-              : "Register your Groq API key or other developer tokens above to verify, copy, and activate them."}
+              ? "أضف مفتاح Groq أو OpenRouter أو HuggingFace أو GitHub أو Cerebras أو أي API مجاني هنا لتفعيله فوراً على كامل البرنامج."
+              : "Register your Groq, OpenRouter, HuggingFace, GitHub Models, Cerebras, or any custom AI API key here."}
           </p>
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           {filteredTokens.map((tok) => {
             const meta = PROVIDER_META[tok.provider] || PROVIDER_META.custom;
+            const isAiCapable = AI_CHAT_PROVIDERS.has(String(tok.provider || "").toLowerCase());
             const isRevealed = Boolean(revealedIds[tok.id]);
             const isCopied = copiedId === tok.id;
             const isVerifying = verifyingId === tok.id;
@@ -739,7 +839,7 @@ export function TokensVaultPage({ tokens, onSaveToken, onDeleteToken }: TokensVa
               <div
                 key={tok.id}
                 className={`p-5 rounded-3xl bg-white dark:bg-gray-900 border transition flex flex-col justify-between gap-4 shadow-sm ${
-                  tok.provider === "groq" && tok.isActive
+                  isAiCapable && tok.isActive
                     ? "border-orange-400/70 dark:border-orange-500/60 ring-2 ring-orange-500/10"
                     : "border-gray-200 dark:border-gray-800"
                 }`}
@@ -755,10 +855,10 @@ export function TokensVaultPage({ tokens, onSaveToken, onDeleteToken }: TokensVa
                         <span className="px-2 py-0.5 rounded-md text-[10px] font-mono bg-gray-100 dark:bg-gray-800 text-gray-600 dark:text-gray-300">
                           {tok.environment}
                         </span>
-                        {tok.provider === "groq" && tok.isActive && (
+                        {isAiCapable && tok.isActive && (
                           <span className="px-2 py-0.5 rounded-md text-[10px] font-extrabold bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 flex items-center gap-1">
                             <Zap className="w-3 h-3" />
-                            <span>{isAr ? "نشط في التطبيق" : "Active AI Key"}</span>
+                            <span>{isAr ? "محرك AI النشط" : "Active AI Engine"}</span>
                           </span>
                         )}
                       </div>
@@ -893,10 +993,10 @@ export function TokensVaultPage({ tokens, onSaveToken, onDeleteToken }: TokensVa
                     <span>{isVerifying ? (isAr ? "جاري الفحص..." : "Testing...") : isAr ? "اختبار الصلاحية" : "Verify Live"}</span>
                   </button>
 
-                  {tok.provider === "groq" && (
+                  {isAiCapable && (
                     <button
                       type="button"
-                      onClick={() => handleToggleGroqActive(tok)}
+                      onClick={() => handleToggleAiActive(tok)}
                       className={`py-2 px-3.5 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer transition ${
                         tok.isActive
                           ? "bg-emerald-600 text-white hover:bg-emerald-700"
@@ -910,8 +1010,8 @@ export function TokensVaultPage({ tokens, onSaveToken, onDeleteToken }: TokensVa
                             ? "مفعّل (إيقاف)"
                             : "Active (Disable)"
                           : isAr
-                          ? "تفعيل لـ Groq"
-                          : "Use for Groq AI"}
+                          ? "تفعيل للذكاء الاصطناعي"
+                          : "Use as Active AI"}
                       </span>
                     </button>
                   )}

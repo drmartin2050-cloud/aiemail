@@ -618,25 +618,46 @@ function coerceImportedRow(table: WorkspaceTableKey, raw: Record<string, any>): 
     };
   }
   if (table === "emails") {
-    const email = String(raw.email || "").trim();
+    const emailCandidate =
+      raw.email ??
+      raw.Email ??
+      raw.EMAIL ??
+      raw["e-mail"] ??
+      raw["E-mail"] ??
+      raw.mail ??
+      raw.Mail ??
+      raw.account ??
+      raw.Account ??
+      raw["email address"] ??
+      raw["Email Address"] ??
+      raw["البريد"] ??
+      raw["الايميل"] ??
+      raw["الإيميل"] ??
+      raw["البريد الإلكتروني"] ??
+      raw["الحساب"] ??
+      Object.values(raw).find((v) => typeof v === "string" && /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/.test(v));
+    const emailMatch = String(emailCandidate || "").match(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/);
+    const email = (emailMatch ? emailMatch[0] : String(emailCandidate || "")).trim().toLowerCase();
     if (!email || !email.includes("@")) return null;
     const domain = String(raw.domain || email.split("@")[1] || "example.com").toLowerCase();
     const prioRaw = String(raw.priority || "medium").toLowerCase();
     const priority = Object.values(PriorityType).includes(prioRaw as PriorityType)
       ? (prioRaw as PriorityType)
       : PriorityType.MEDIUM;
+    const resolvedName = raw.name || raw.Name || raw["الاسم"];
+    const resolvedNotes = raw.notes || raw.Notes || raw["ملاحظات"] || raw["كلمة المرور"] || raw.password;
     return {
       ...(raw.id ? { id: String(raw.id) } : {}),
       email,
-      ...(raw.name ? { name: String(raw.name) } : {}),
+      ...(resolvedName ? { name: String(resolvedName) } : {}),
       domain,
-      ...(raw.company ? { company: String(raw.company) } : {}),
-      category: normalizeCat(raw.category),
-      tags: parseTags(raw.tags),
+      ...(raw.company || raw.Company ? { company: String(raw.company || raw.Company) } : {}),
+      category: normalizeCat(raw.category || raw.Category),
+      tags: parseTags(raw.tags || raw.Tags),
       favorite: parseBool(raw.favorite, false),
       priority,
       ...(raw.folderId ? { folderId: String(raw.folderId) } : {}),
-      ...(raw.notes ? { notes: String(raw.notes) } : {}),
+      ...(resolvedNotes ? { notes: String(resolvedNotes) } : {}),
       communicationCount: Number(raw.communicationCount || 0) || 0,
       verified: parseBool(raw.verified, false),
       isDisposable: parseBool(raw.isDisposable, false),
@@ -699,8 +720,18 @@ function inferTableFromRow(row: Record<string, any>, fallback: WorkspaceTableKey
   if (typeof row._table === "string" && (WORKSPACE_TABLE_KEYS as readonly string[]).includes(row._table)) {
     return row._table as WorkspaceTableKey;
   }
-  if (row.url) return "bookmarks";
-  if (row.email) return "emails";
+  if (row.url || row.URL) return "bookmarks";
+  if (
+    row.email ||
+    row.Email ||
+    row.account ||
+    row.Account ||
+    row["البريد"] ||
+    row["الايميل"] ||
+    Object.values(row).some((v) => typeof v === "string" && /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/.test(v))
+  ) {
+    return "emails";
+  }
   if (row.promptText) return "prompts";
   if (row.tokenValue) return "tokens";
   if (row.color && row.name && !row.type) return "tags";
@@ -828,9 +859,11 @@ export function parsePastedText(
     return { tables, totalRows, detectedFormat: sep === "\t" ? "Excel TSV" : "CSV" };
   }
 
-  // Fallback: line-by-line smart paste for URLs (bookmarks) or Email addresses (emails)
+  // Fallback: line-by-line smart paste/import for URLs (bookmarks) or Email addresses (emails)
   const tables: Partial<Record<WorkspaceTableKey, any[]>> = {};
   let totalRows = 0;
+  const emailRegex = /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g;
+  const seenEmails = new Set<string>();
   for (const line of lines) {
     const val = line.trim();
     if (!val) continue;
@@ -841,12 +874,23 @@ export function parsePastedText(
         tables.bookmarks.push(coerced);
         totalRows++;
       }
-    } else if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(val)) {
-      const coerced = coerceImportedRow("emails", { email: val });
-      if (coerced) {
-        tables.emails = tables.emails || [];
-        tables.emails.push(coerced);
-        totalRows++;
+      continue;
+    }
+    const lineEmails = val.match(emailRegex);
+    if (lineEmails && lineEmails.length > 0) {
+      for (const em of lineEmails) {
+        const lowerEm = em.toLowerCase();
+        if (seenEmails.has(lowerEm)) continue;
+        seenEmails.add(lowerEm);
+        const coerced = coerceImportedRow("emails", {
+          email: lowerEm,
+          notes: val !== em ? val.slice(0, 200) : undefined
+        });
+        if (coerced) {
+          tables.emails = tables.emails || [];
+          tables.emails.push(coerced);
+          totalRows++;
+        }
       }
     }
   }
@@ -867,12 +911,19 @@ export async function parseImportedFile(
     return { ...res, detectedFormat: "JSON" };
   }
 
-  if (lower.endsWith(".csv")) {
+  if (
+    lower.endsWith(".csv") ||
+    lower.endsWith(".txt") ||
+    lower.endsWith(".tsv") ||
+    lower.endsWith(".eml") ||
+    lower.endsWith(".vcf") ||
+    lower.endsWith(".list")
+  ) {
     const text = await file.text();
     return parsePastedText(text, fallbackTable);
   }
 
-  if (lower.endsWith(".xlsx") || lower.endsWith(".xls")) {
+  if (lower.endsWith(".xlsx") || lower.endsWith(".xls") || lower.endsWith(".ods")) {
     const buffer = await file.arrayBuffer();
     const workbook = XLSX.read(buffer, { type: "array" });
     const tables: Partial<Record<WorkspaceTableKey, any[]>> = {};
@@ -895,10 +946,33 @@ export async function parseImportedFile(
           totalRows++;
         }
       }
+
+      // If no structured header matched rows (e.g. single-column sheet of raw emails), parse sheet as CSV text
+      if (totalRows === 0) {
+        const csvText = XLSX.utils.sheet_to_csv(sheet);
+        const fallbackParsed = parsePastedText(csvText, targetKey);
+        for (const k of WORKSPACE_TABLE_KEYS) {
+          const list = fallbackParsed.tables[k];
+          if (Array.isArray(list) && list.length > 0) {
+            tables[k] = [...(tables[k] || []), ...list];
+            totalRows += list.length;
+          }
+        }
+      }
     }
 
     return { tables, totalRows, detectedFormat: "Excel (.xlsx)" };
   }
 
-  throw new Error("Unsupported file format. Please upload .xlsx, .csv, or .json.");
+  // Fallback for text-like files without standard extension
+  try {
+    const text = await file.text();
+    if (text && !text.includes("\u0000")) {
+      return parsePastedText(text, fallbackTable);
+    }
+  } catch {
+    // Ignore
+  }
+
+  throw new Error("Unsupported file format. Please upload .xlsx, .csv, .txt, or .json.");
 }

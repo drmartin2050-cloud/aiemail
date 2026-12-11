@@ -42,6 +42,8 @@ export interface LocalWorkspaceContext {
   tags?: Tag[];
   prompts?: AIPrompt[];
   tokens?: ApiToken[];
+  ssoEmails?: string[];
+  attachments?: { name: string; mimeType: string; size: number; textContent?: string }[];
 }
 
 export function normalizeArabicAndText(input: string): string {
@@ -315,14 +317,319 @@ export function runLocalChat(
   const tags = context.tags || [];
   const prompts = context.prompts || [];
   const tokens = context.tokens || [];
+  const ssoEmails = Array.isArray(context.ssoEmails) ? context.ssoEmails.filter(Boolean) : [];
+  const attachments = context.attachments || [];
+
+  // 0A. Detect web image search requests (free Wikimedia + Openverse search)
+  const wantsWebImageSearch =
+    ((norm.includes("صور") || norm.includes("صوره") || norm.includes("image") || norm.includes("photo") || norm.includes("picture")) &&
+      (norm.includes("بحث") || norm.includes("ابحث") || norm.includes("نت") || norm.includes("انترنت") || norm.includes("جيب") || norm.includes("هات") || norm.includes("search") || norm.includes("find") || norm.includes("web") || norm.includes("internet")));
+
+  // 0B. Detect image generation requests
+  const wantsGenerateImage =
+    !wantsWebImageSearch &&
+    ((norm.includes("صور") || norm.includes("صوره") || norm.includes("رسم") || norm.includes("لوح") || norm.includes("شعار") || norm.includes("image") || norm.includes("picture") || norm.includes("illustration") || norm.includes("logo")) &&
+      (norm.includes("ارسم") || norm.includes("صمم") || norm.includes("توليد") || norm.includes("اعمل") || norm.includes("انشئ") || norm.includes("اصنع") || norm.includes("سوي") || norm.includes("generate") || norm.includes("create") || norm.includes("draw") || norm.includes("make") || norm.includes("design")));
+
+  if (wantsWebImageSearch) {
+    const queryClean = raw
+      .replace(/^(ابحث|بحث|هات|جيب|دور|search|find|fetch|get)\s*(لي|عشان|عن|علي|على|في|for|me)?\s*(النت|الانترنت|الويب|the web|internet|online)?\s*(عن)?\s*(صوره|صور|images?|photos?|pictures?)?\s*(عن|لـ|ل|of|for)?\s*/i, "")
+      .trim() || raw;
+    return {
+      text: isAr
+        ? `🖼️ جاري البحث مجاناً على الإنترنت عن صور تخص **"${queryClean}"**...`
+        : `🖼️ Searching the web for free images matching **"${queryClean}"**...`,
+      action: "web-image-search",
+      payload: { query: queryClean, count: 6 },
+      modelUsed: LOCAL_BUILTIN_MODEL_ID
+    };
+  }
+
+  if (wantsGenerateImage) {
+    const promptClean = raw
+      .replace(/^(اعمل|انشئ|ارسم|صمم|اصنع|ولد|توليد|generate|create|draw|make|design)\s*(لي|لنا)?\s*(صوره|رسمه|شعار|an image|a picture|image|photo|illustration|logo)?\s*(عن|لـ|ل|of|for|about|showing)?\s*/i, "")
+      .trim() || raw;
+    return {
+      text: isAr
+        ? `🎨 جاري توليد صورة مجانية لوصف: **"${promptClean}"**...`
+        : `🎨 Generating a free AI image for: **"${promptClean}"**...`,
+      action: "generate-image",
+      payload: { prompt: promptClean },
+      modelUsed: LOCAL_BUILTIN_MODEL_ID
+    };
+  }
+
+  // 0C. Detect live web search requests
+  const wantsWebSearch =
+    (norm.includes("نت") || norm.includes("انترنت") || norm.includes("ويب") || norm.includes("جوجل") || norm.includes("google") || norm.includes("web") || norm.includes("internet") || norm.includes("online")) &&
+    (norm.includes("بحث") || norm.includes("ابحث") || norm.includes("دور") || norm.includes("اسال") || norm.includes("search") || norm.includes("find") || norm.includes("lookup"));
+
+  if (wantsWebSearch) {
+    const queryClean = raw
+      .replace(/^(ابحث|بحث|دور|search|find|google)\s*(لي)?\s*(في|على|علي|on|in)?\s*(النت|الانترنت|الويب|جوجل|the web|internet|google)?\s*(عن|for|about)?\s*/i, "")
+      .trim() || raw;
+    return {
+      text: isAr
+        ? `🌐 جاري البحث على الإنترنت مجاناً عن **"${queryClean}"**...`
+        : `🌐 Searching the web for **"${queryClean}"**...`,
+      action: "web-search",
+      payload: { query: queryClean },
+      modelUsed: LOCAL_BUILTIN_MODEL_ID
+    };
+  }
+
+  // 0D. Detect downloadable file / export requests
+  const wantsDownloadFile =
+    (norm.includes("ملف") || norm.includes("تقرير") || norm.includes("تصدير") || norm.includes("json") || norm.includes("csv") || norm.includes("html") || norm.includes("txt") || norm.includes("markdown") || norm.includes("file") || norm.includes("report")) &&
+    (norm.includes("نزل") || norm.includes("تنزيل") || norm.includes("حمل") || norm.includes("تحميل") || norm.includes("صدر") || norm.includes("تصدير") || norm.includes("اعمل") || norm.includes("انشئ") || norm.includes("download") || norm.includes("export") || norm.includes("save as"));
+
+  if (wantsDownloadFile && !norm.includes("كود البرنامج")) {
+    const wantsCsv = norm.includes("csv") || norm.includes("اكسل") || norm.includes("excel");
+    const wantsJson = norm.includes("json");
+    const wantsMd = norm.includes("markdown") || norm.includes("تقرير") || norm.includes("report");
+    const wantsHtml = norm.includes("html");
+    const stamp = new Date().toISOString().slice(0, 10);
+
+    if (wantsCsv) {
+      const rows = [
+        ["Type", "Title/Name", "URL/Email", "Category", "Tags"].join(","),
+        ...bookmarks.map((b) =>
+          ["Bookmark", `"${(b.title || "").replace(/"/g, '""')}"`, `"${b.url}"`, b.category, `"${(b.tags || []).join(" ")}"`].join(",")
+        ),
+        ...emails.map((e) =>
+          ["Email", `"${(e.name || "").replace(/"/g, '""')}"`, `"${e.email}"`, e.category, `"${(e.tags || []).join(" ")}"`].join(",")
+        )
+      ].join("\n");
+      return {
+        text: isAr
+          ? `📄 تم تجهيز ملف CSV يحتوي على **${bookmarks.length}** موقع و **${emails.length}** إيميل للتنزيل الفوري.`
+          : `📄 Prepared a CSV export with **${bookmarks.length}** bookmarks and **${emails.length}** emails.`,
+        action: "download-file",
+        payload: { filename: `workspace-export-${stamp}.csv`, content: rows, mimeType: "text/csv;charset=utf-8" },
+        modelUsed: LOCAL_BUILTIN_MODEL_ID
+      };
+    }
+
+    if (wantsHtml) {
+      const linksHtml = bookmarks
+        .map((b) => `<li><a href="${b.url}" target="_blank" rel="noopener">${b.title || b.url}</a> [${b.category}]</li>`)
+        .join("\n      ");
+      const htmlDoc = `<!DOCTYPE html>\n<html lang="${isAr ? "ar" : "en"}" dir="${isAr ? "rtl" : "ltr"}">\n<head><meta charset="utf-8"><title>Workspace Export</title></head>\n<body>\n<h1>Smart Workspace Export (${stamp})</h1>\n<h2>Bookmarks (${bookmarks.length})</h2>\n<ul>\n      ${linksHtml}\n</ul>\n</body>\n</html>`;
+      return {
+        text: isAr ? `🌐 تم تجهيز ملف HTML بالروابط المحفوظة جاهز للتنزيل.` : `🌐 Prepared an HTML bookmarks file for download.`,
+        action: "download-file",
+        payload: { filename: `bookmarks-${stamp}.html`, content: htmlDoc, mimeType: "text/html;charset=utf-8" },
+        modelUsed: LOCAL_BUILTIN_MODEL_ID
+      };
+    }
+
+    if (wantsJson || (!wantsMd && !norm.includes("txt"))) {
+      const jsonBody = JSON.stringify(
+        {
+          exportedAt: new Date().toISOString(),
+          counts: { bookmarks: bookmarks.length, emails: emails.length, folders: folders.length, tags: tags.length },
+          bookmarks,
+          emails,
+          folders,
+          tags
+        },
+        null,
+        2
+      );
+      return {
+        text: isAr
+          ? `📦 تم تجهيز ملف JSON الشامل لبيانات مساحة العمل جاهز للتنزيل الآن.`
+          : `📦 Prepared complete workspace JSON export ready to download.`,
+        action: "download-file",
+        payload: { filename: `workspace-backup-${stamp}.json`, content: jsonBody, mimeType: "application/json;charset=utf-8" },
+        modelUsed: LOCAL_BUILTIN_MODEL_ID
+      };
+    }
+
+    const mdReport =
+      `# Workspace Report (${stamp})\n\n` +
+      `- Bookmarks: ${bookmarks.length}\n- Emails: ${emails.length}\n- Folders: ${folders.length}\n\n` +
+      `## Bookmarks\n` +
+      bookmarks.map((b) => `- [${b.title}](${b.url}) (${b.category})`).join("\n") +
+      `\n\n## Emails\n` +
+      emails.map((e) => `- ${e.name || e.email}: ${e.email}`).join("\n");
+    return {
+      text: isAr ? `📝 تم تجهيز التقرير بصيغة Markdown للتنزيل الفوري.` : `📝 Prepared Markdown workspace report for download.`,
+      action: "download-file",
+      payload: { filename: `workspace-report-${stamp}.md`, content: mdReport, mimeType: "text/markdown;charset=utf-8" },
+      modelUsed: LOCAL_BUILTIN_MODEL_ID
+    };
+  }
+
+  // 0E. Comprehensive handling for attached files (CSV, Excel sheets, TXT, EML, VCF, JSON, etc.)
+  const textAttachments = attachments.filter((a) => typeof a.textContent === "string" && a.textContent.trim().length > 0);
+  if (attachments.length > 0) {
+    const names = attachments.map((a) => a.name).join(", ");
+    const combinedText = textAttachments.map((a) => a.textContent || "").join("\n");
+    const emailLines: string[] = [];
+    const extractedEmailsSet = new Set<string>();
+    const emailGlobalRegex = /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g;
+
+    for (const att of textAttachments) {
+      const lines = String(att.textContent || "").split(/\r?\n/);
+      for (const line of lines) {
+        const cleanLine = line.trim();
+        if (!cleanLine) continue;
+        const matches = cleanLine.match(emailGlobalRegex);
+        if (matches && matches.length > 0) {
+          for (const m of matches) {
+            extractedEmailsSet.add(m.toLowerCase());
+          }
+          emailLines.push(cleanLine);
+        }
+      }
+    }
+
+    const foundEmails = Array.from(extractedEmailsSet);
+    const foundUrls = Array.from(new Set(combinedText.match(/https?:\/\/[^\s"'<>]+/gi) || []));
+
+    const wantsFileAction =
+      !raw ||
+      norm.includes("ملف") ||
+      norm.includes("مرفق") ||
+      norm.includes("ايميل") ||
+      norm.includes("بريد") ||
+      norm.includes("حساب") ||
+      norm.includes("اقرا") ||
+      norm.includes("قراء") ||
+      norm.includes("اعرض") ||
+      norm.includes("عرض") ||
+      norm.includes("استخرج") ||
+      norm.includes("هات") ||
+      norm.includes("جيب") ||
+      norm.includes("وريني") ||
+      norm.includes("افتح") ||
+      norm.includes("محتو") ||
+      norm.includes("لخص") ||
+      norm.includes("حلل") ||
+      norm.includes("كم") ||
+      norm.includes("عدد") ||
+      norm.includes("قائم") ||
+      norm.includes("كل") ||
+      norm.includes("احفظ") ||
+      norm.includes("اضف") ||
+      norm.includes("سجل") ||
+      norm.includes("استورد") ||
+      norm.includes("file") ||
+      norm.includes("attach") ||
+      norm.includes("read") ||
+      norm.includes("show") ||
+      norm.includes("list") ||
+      norm.includes("extract") ||
+      norm.includes("email") ||
+      norm.includes("account") ||
+      norm.includes("save") ||
+      norm.includes("import") ||
+      norm.includes("analyz") ||
+      norm.includes("summar");
+
+    const wantsBatchSave =
+      (norm.includes("احفظ") || norm.includes("حفظ") || norm.includes("اضف") || norm.includes("ضيف") ||
+        norm.includes("سجل") || norm.includes("استورد") || norm.includes("save") || norm.includes("import") ||
+        norm.includes("add all") || norm.includes("register")) &&
+      foundEmails.length > 0 &&
+      !norm.includes("موقع") &&
+      !norm.includes("رابط");
+
+    if (wantsBatchSave) {
+      const existingSet = new Set(emails.map((e) => e.email.trim().toLowerCase()));
+      const newEmails = foundEmails.filter((em) => !existingSet.has(em));
+      const payloadList = (newEmails.length > 0 ? newEmails : foundEmails).slice(0, 200).map((em) => {
+        const [localPart, domain] = em.split("@");
+        const inferredName = localPart
+          .split(/[._-]+/)
+          .filter(Boolean)
+          .map((s) => s.charAt(0).toUpperCase() + s.slice(1))
+          .join(" ");
+        const matchingLine = emailLines.find((l) => l.toLowerCase().includes(em));
+        return {
+          email: em,
+          name: inferredName || em,
+          domain,
+          company: (domain.split(".")[0] || "").toUpperCase(),
+          category: inferCategoryFromText(`${em} ${matchingLine || ""}`),
+          notes: matchingLine && matchingLine !== em ? matchingLine.slice(0, 220) : `Imported from ${names}`,
+          tags: [domain.split(".")[0] || "imported", "file-import"]
+        };
+      });
+
+      return {
+        text: isAr
+          ? `📥 تم العثور على **${foundEmails.length}** بريد إلكتروني داخل الملف (**${names}**)، وجاري حفظ **${payloadList.length}** حساب في دليل جهات الاتصال...`
+          : `📥 Found **${foundEmails.length}** emails in **${names}**; saving **${payloadList.length}** accounts to your Email Directory...`,
+        action: "save-emails-batch",
+        payload: { emails: payloadList, sourceFile: names },
+        modelUsed: LOCAL_BUILTIN_MODEL_ID
+      };
+    }
+
+    if (wantsFileAction) {
+      if (textAttachments.length === 0) {
+        return {
+          text: isAr
+            ? `📎 الملف المرفق (**${names}**) بصيغة ثنائية غير نصية حالياً؛ إذا كان ملف Excel أو CSV أو TXT أو EML فبإمكانك إعادة رفعه أو استخدام محرك Gemini 4 Hydrogen لقراءة الصور والملفات المصورة/PDF.`
+            : `📎 Attached file (**${names}**) is a non-text binary file. For PDF/image OCR, select Gemini 4 Hydrogen or upload TXT/CSV/XLSX/EML.`,
+          action: "none",
+          payload: null,
+          modelUsed: LOCAL_BUILTIN_MODEL_ID
+        };
+      }
+
+      if (foundEmails.length > 0) {
+        const previewLines = (emailLines.length > 0 ? emailLines : foundEmails).slice(0, 60);
+        const formatted = previewLines.map((line, i) => `${i + 1}. ${line}`).join("\n");
+        const extraNote =
+          foundEmails.length > previewLines.length
+            ? isAr
+              ? `\n\n... وعدد **${foundEmails.length - previewLines.length}** حساب إضافي.`
+              : `\n\n... and **${foundEmails.length - previewLines.length}** more accounts.`
+            : "";
+
+        return {
+          text: isAr
+            ? `📂 **تمت قراءة الملف (${names}) بنجاح — تم استخراج ${foundEmails.length} حساب بريد إلكتروني:**\n${formatted}${extraNote}\n\n💡 يمكنك كتابة **"احفظ الايميلات"** لحفظها جميعاً في دليل الإيميلات فوراً.`
+            : `📂 **Read file (${names}) — Extracted ${foundEmails.length} email account(s):**\n${formatted}${extraNote}\n\n💡 Say **"save emails"** to import them into your Email Directory.`,
+          action: "none",
+          payload: null,
+          modelUsed: LOCAL_BUILTIN_MODEL_ID
+        };
+      }
+
+      if (foundUrls.length > 0) {
+        const formattedUrls = foundUrls.slice(0, 40).map((u, i) => `${i + 1}. ${u}`).join("\n");
+        return {
+          text: isAr
+            ? `📂 **تمت قراءة الملف (${names}) — تم العثور على ${foundUrls.length} رابط:**\n${formattedUrls}`
+            : `📂 **Read file (${names}) — Found ${foundUrls.length} URL(s):**\n${formattedUrls}`,
+          action: "none",
+          payload: null,
+          modelUsed: LOCAL_BUILTIN_MODEL_ID
+        };
+      }
+
+      const rawPreview = combinedText.trim().split(/\r?\n/).filter(Boolean).slice(0, 40).join("\n");
+      return {
+        text: isAr
+          ? `📄 **محتوى الملف (${names}):**\n${rawPreview.slice(0, 3500)}`
+          : `📄 **Contents of ${names}:**\n${rawPreview.slice(0, 3500)}`,
+        action: "none",
+        payload: null,
+        modelUsed: LOCAL_BUILTIN_MODEL_ID
+      };
+    }
+  }
 
   const mentionsDelete =
     norm.includes("امسح") || norm.includes("مسح") || norm.includes("احذف") || norm.includes("حذف") ||
     norm.includes("نظف") || norm.includes("ازل") || norm.includes("delete") || norm.includes("remove");
   const hasSaveIntent =
-    norm.includes("احفظ") || norm.includes("حفظ") || norm.includes("اضف") || norm.includes("ضيف") ||
-    norm.includes("سجل") || norm.includes("انشئ") || norm.includes("اعمل") || norm.includes("save") ||
-    norm.includes("add") || norm.includes("create") || norm.includes("register") || norm.includes("bookmark");
+    /\b(save|add|create|register|bookmark|import)\b/i.test(norm) ||
+    /(?:^|\s)(?:و|ف)?(احفظ|حفظ|اضف|ضيف|سجل|تسجيل|انشئ|اعمل|استورد)(?=\s|$)/.test(norm);
   const mentionsPermanent = norm.includes("نهائ") || norm.includes("forever") || norm.includes("permanent");
 
   // 1. Delete broken links
@@ -558,6 +865,59 @@ export function runLocalChat(
     };
   }
 
+  // 10B. Read / List Saved & Imported Email Accounts (including Quick SSO / File-imported ssoEmails)
+  const wantsReadSavedEmails =
+    (norm.includes("ايميل") || norm.includes("بريد") || norm.includes("حساب") || norm.includes("email") || norm.includes("account") || norm.includes("contact")) &&
+    (norm.includes("اقرا") || norm.includes("قراء") || norm.includes("اعرض") || norm.includes("عرض") || norm.includes("هات") ||
+      norm.includes("وريني") || norm.includes("قائم") || norm.includes("كل") || norm.includes("مسجل") || norm.includes("مضاف") ||
+      norm.includes("ملف") || norm.includes("read") || norm.includes("show") || norm.includes("list") || norm.includes("all") || norm.includes("my"));
+
+  if (wantsReadSavedEmails && !mentionsDelete && !hasSaveIntent) {
+    const directorySet = new Set(emails.map((e) => e.email.trim().toLowerCase()));
+    const extraSso = ssoEmails.filter((s) => !directorySet.has(s.trim().toLowerCase()));
+    const totalAccounts = emails.length + extraSso.length;
+
+    if (totalAccounts === 0) {
+      return {
+        text: isAr
+          ? `📭 لا توجد حسابات إيميلات مسجلة بعد في دليل الإيميلات أو قائمة الاستيراد السريع. يمكنك إرفاق ملف الحسابات هنا بالضغط على أيقونة 📎 وسأقرأه وأحفظه لك فوراً.`
+          : `📭 No email accounts are registered yet. Attach your accounts file using the 📎 button and I will read and import it immediately.`,
+        action: "none",
+        payload: null,
+        modelUsed: LOCAL_BUILTIN_MODEL_ID
+      };
+    }
+
+    const lines: string[] = [];
+    if (emails.length > 0) {
+      lines.push(
+        isAr
+          ? `📧 **حسابات دليل الإيميلات (${emails.length}):**`
+          : `📧 **Email Directory Accounts (${emails.length}):**`
+      );
+      emails.slice(0, 40).forEach((e, i) => {
+        lines.push(`${i + 1}. **${e.email}**${e.name && e.name !== e.email ? ` — ${e.name}` : ""}${e.notes ? ` (${e.notes.slice(0, 60)})` : ""}`);
+      });
+    }
+    if (extraSso.length > 0) {
+      lines.push(
+        isAr
+          ? `\n📂 **حسابات مستوردة من الملف / الدخول السريع (${extraSso.length}):**`
+          : `\n📂 **Imported / Quick SSO Email File Accounts (${extraSso.length}):**`
+      );
+      extraSso.slice(0, 40).forEach((s, i) => {
+        lines.push(`${i + 1}. **${s}**`);
+      });
+    }
+
+    return {
+      text: lines.join("\n"),
+      action: "none",
+      payload: null,
+      modelUsed: LOCAL_BUILTIN_MODEL_ID
+    };
+  }
+
   // 11. Stats / summary / count queries
   const wantsStats =
     norm.includes("كم") || norm.includes("احصائ") || norm.includes("ملخص") || norm.includes("تقرير") ||
@@ -568,16 +928,18 @@ export function runLocalChat(
   const favBookmarksCount = bookmarks.filter((b) => b.favorite).length;
   const disposableCount = emails.filter((e) => e.isDisposable).length;
   const verifiedEmailsCount = emails.filter((e) => e.verified).length;
+  const directoryEmailSetForStats = new Set(emails.map((e) => e.email.trim().toLowerCase()));
+  const extraSsoCount = ssoEmails.filter((s) => !directoryEmailSetForStats.has(s.trim().toLowerCase())).length;
 
   if (wantsStats) {
     const text = isAr
       ? `📊 **تقرير مساحتك الشامل:**\n` +
         `• المواقع المحفوظة: **${bookmarks.length}** (المفضلة: **${favBookmarksCount}** | المكسورة: **${brokenCount}**)\n` +
-        `• الإيميلات: **${emails.length}** (الموثقة: **${verifiedEmailsCount}** | المؤقتة: **${disposableCount}**)\n` +
+        `• الإيميلات: **${emails.length}**${extraSsoCount > 0 ? ` (+ **${extraSsoCount}** حساب مستورد من الملفات)` : ""} (الموثقة: **${verifiedEmailsCount}** | المؤقتة: **${disposableCount}**)\n` +
         `• المجلدات: **${folders.length}** | الوسوم: **${tags.length}** | البرومبتات: **${prompts.length}** | التوكينات: **${tokens.length}**`
       : `📊 **Workspace Summary:**\n` +
         `• Bookmarks: **${bookmarks.length}** (Favorites: **${favBookmarksCount}** | Broken: **${brokenCount}**)\n` +
-        `• Emails: **${emails.length}** (Verified: **${verifiedEmailsCount}** | Disposable: **${disposableCount}**)\n` +
+        `• Emails: **${emails.length}**${extraSsoCount > 0 ? ` (+ **${extraSsoCount}** file-imported)` : ""} (Verified: **${verifiedEmailsCount}** | Disposable: **${disposableCount}**)\n` +
         `• Folders: **${folders.length}** | Tags: **${tags.length}** | Prompts: **${prompts.length}** | Tokens: **${tokens.length}**`;
 
     return {

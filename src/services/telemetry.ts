@@ -137,12 +137,21 @@ export async function trackedFetch(
 
 export async function fetchTelemetryPing(): Promise<TelemetryPingResponse> {
   const headers: Record<string, string> = {};
-  let hasLocalGroq = false;
+  let hasLocalAi = false;
   try {
     const activeGroq = localStorage.getItem("sm_active_groq_token")?.trim();
     if (activeGroq) {
       headers["x-groq-api-key"] = activeGroq;
-      hasLocalGroq = true;
+      hasLocalAi = true;
+    }
+    const activeAiToken = localStorage.getItem("sm_active_ai_token")?.trim();
+    const activeAiProvider = localStorage.getItem("sm_active_ai_provider")?.trim();
+    const activeAiBase = localStorage.getItem("sm_active_ai_base_url")?.trim();
+    if (activeAiToken) {
+      headers["x-ai-api-key"] = activeAiToken;
+      if (activeAiProvider) headers["x-ai-provider"] = activeAiProvider;
+      if (activeAiBase) headers["x-ai-base-url"] = activeAiBase;
+      hasLocalAi = true;
     }
   } catch {
     // Ignore
@@ -151,7 +160,7 @@ export async function fetchTelemetryPing(): Promise<TelemetryPingResponse> {
   const ct = res.headers.get("content-type") || "";
   if (!res.ok || !ct.includes("application/json")) {
     throw new Error(
-      `نقطة الخادم /api/telemetry/ping غير نشطة على هذه الاستضافة (${res.status}).${hasLocalGroq ? " (مفتاح Groq الداخلي محفوظ محلياً)" : ""}`
+      `نقطة الخادم /api/telemetry/ping غير نشطة على هذه الاستضافة (${res.status}).${hasLocalAi ? " (مفتاح الذكاء الاصطناعي محفوظ محلياً)" : ""}`
     );
   }
   return await res.json();

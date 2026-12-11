@@ -39,6 +39,10 @@ export class AppErrorBoundary extends React.Component<
     try {
       localStorage.removeItem("sm_active_groq_token");
       localStorage.removeItem("sm_active_groq_model");
+      localStorage.removeItem("sm_active_ai_provider");
+      localStorage.removeItem("sm_active_ai_token");
+      localStorage.removeItem("sm_active_ai_base_url");
+      localStorage.removeItem("sm_active_ai_model");
     } catch {
       // Ignore storage errors
     }

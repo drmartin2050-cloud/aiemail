@@ -1,6 +1,6 @@
 {
   "name": "Smart Bookmark & Email Manager",
   "description": "An AI-powered professional workspace for saving, organizing, tagging, and searching bookmarks and contact email addresses, equipped with Gemini assistant capabilities and Arabic/English language toggle.",
-  "requestFramePermissions": [],
+  "requestFramePermissions": ["microphone"],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

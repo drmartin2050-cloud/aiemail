@@ -7,7 +7,8 @@ import React, { useState, useEffect } from "react";
 import { Bookmark, EmailContact } from "../../types";
 import { useLanguage } from "../../contexts/LanguageContext";
 import { AIService } from "../../services/api";
-import { Search, X, Sparkles, Loader2 } from "lucide-react";
+import { useVoiceInput } from "../../hooks/useVoiceInput";
+import { Search, X, Sparkles, Loader2, Mic, MicOff } from "lucide-react";
 
 interface SearchBarProps {
   bookmarks: Bookmark[];
@@ -17,10 +18,18 @@ interface SearchBarProps {
 
 export function SearchBar({ bookmarks, emails, onSearchResults }: SearchBarProps) {
   const { t, language } = useLanguage();
+  const isAr = language === "ar";
   const [query, setQuery] = useState("");
   const [aiSemanticToggle, setAiSemanticToggle] = useState(false);
   const [aiSearching, setAiSearching] = useState(false);
   const [aiSearchError, setAiSearchError] = useState<string | null>(null);
+
+  const { isListening, isTranscribing, voiceError, toggleListening } = useVoiceInput({
+    language,
+    onTranscript: (spokenText) => {
+      setQuery(spokenText);
+    }
+  });
 
   useEffect(() => {
     const trimmed = query.trim().toLowerCase();
@@ -76,7 +85,7 @@ export function SearchBar({ bookmarks, emails, onSearchResults }: SearchBarProps
         onSearchResults(mergedBIds, mergedEIds, query);
       } catch (err: any) {
         if (!cancelled) {
-          setAiSearchError(err?.message || (language === "ar" ? "تعذر البحث الدلالي عبر Groq AI." : "Semantic Groq AI search unavailable."));
+          setAiSearchError(err?.message || (isAr ? "تعذر البحث الدلالي حالياً." : "Semantic AI search unavailable."));
         }
       } finally {
         if (!cancelled) {
@@ -89,7 +98,7 @@ export function SearchBar({ bookmarks, emails, onSearchResults }: SearchBarProps
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [query, bookmarks, emails, aiSemanticToggle, language, onSearchResults]);
+  }, [query, bookmarks, emails, aiSemanticToggle, language, isAr, onSearchResults]);
 
   // Handle hotkey focus on search (/ or s)
   useEffect(() => {
@@ -119,23 +128,70 @@ export function SearchBar({ bookmarks, emails, onSearchResults }: SearchBarProps
             id="universal_search_input"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder={t("searchPlaceholder")}
-            className="w-full pl-12 pr-10 py-3.5 bg-gray-50 dark:bg-gray-850 border border-gray-200/50 dark:border-gray-800 text-gray-900 dark:text-white rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/30 focus:border-indigo-500 transition font-sans rtl:pl-10 rtl:pr-12"
+            placeholder={
+              isListening
+                ? isAr
+                  ? "🎤 تحدث الآن للبحث بالصوت..."
+                  : "🎤 Speak now to search..."
+                : isTranscribing
+                ? isAr
+                  ? "⏳ جاري تحويل الصوت إلى نص..."
+                  : "⏳ Transcribing voice..."
+                : t("searchPlaceholder")
+            }
+            className="w-full pl-12 pr-20 py-3.5 bg-gray-50 dark:bg-gray-850 border border-gray-200/50 dark:border-gray-800 text-gray-900 dark:text-white rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/30 focus:border-indigo-500 transition font-sans rtl:pl-20 rtl:pr-12"
           />
-          {query && (
+
+          <div className="absolute right-3 top-1/2 -translate-y-1/2 flex items-center gap-1 rtl:right-auto rtl:left-3">
+            {query && (
+              <button
+                id="clear_search_query_btn"
+                type="button"
+                onClick={handleClear}
+                className="text-gray-400 hover:text-gray-600 dark:hover:text-white cursor-pointer transition p-1.5 rounded-lg hover:bg-gray-200/60 dark:hover:bg-gray-800"
+                title={isAr ? "مسح البحث" : "Clear search"}
+              >
+                <X className="h-4 w-4" />
+              </button>
+            )}
+
             <button
-              id="clear_search_query_btn"
-              onClick={handleClear}
-              className="absolute right-4.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 dark:hover:text-white cursor-pointer transition p-1 rounded-md hover:bg-gray-200/50 dark:hover:bg-gray-800 rtl:right-auto rtl:left-4.5"
+              id="btn_voice_search_bar"
+              type="button"
+              onClick={toggleListening}
+              disabled={isTranscribing}
+              className={`p-1.5 rounded-lg transition cursor-pointer flex items-center justify-center ${
+                isListening
+                  ? "bg-rose-500 text-white animate-pulse shadow-sm"
+                  : isTranscribing
+                  ? "bg-indigo-100 text-indigo-600 dark:bg-indigo-950 dark:text-indigo-300"
+                  : "text-gray-500 hover:text-indigo-600 hover:bg-indigo-50 dark:hover:bg-indigo-950/50 dark:text-gray-400"
+              }`}
+              title={
+                isListening
+                  ? isAr
+                    ? "إيقاف البحث الصوتي"
+                    : "Stop voice search"
+                  : isAr
+                  ? "بحث بالصوت (ميكروفون مجاني)"
+                  : "Voice search"
+              }
             >
-              <X className="h-4 w-4" />
+              {isTranscribing ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : isListening ? (
+                <MicOff className="h-4 w-4" />
+              ) : (
+                <Mic className="h-4 w-4" />
+              )}
             </button>
-          )}
+          </div>
         </div>
 
         {/* AI semantic search switch */}
         <button
           id="toggle_semantic_search_mode_btn"
+          type="button"
           onClick={() => setAiSemanticToggle(!aiSemanticToggle)}
           className={`px-4 py-3.5 rounded-xl border text-xs font-sans font-bold flex items-center justify-center gap-2 cursor-pointer transition select-none w-full md:w-auto shrink-0 ${
             aiSemanticToggle
@@ -148,9 +204,9 @@ export function SearchBar({ bookmarks, emails, onSearchResults }: SearchBarProps
         </button>
       </div>
 
-      {aiSearchError && (
+      {(aiSearchError || voiceError) && (
         <p className="text-[11px] text-amber-600 dark:text-amber-400 px-2 font-sans">
-          {aiSearchError}
+          {voiceError || aiSearchError}
         </p>
       )}
     </div>

@@ -53,6 +53,35 @@ function safeParseArray<T>(raw: string | null): T[] | null {
   }
 }
 
+export const AI_CHAT_PROVIDERS = new Set<string>([
+  "groq",
+  "openrouter",
+  "huggingface",
+  "github",
+  "cerebras",
+  "sambanova",
+  "mistral",
+  "together",
+  "deepseek",
+  "cohere",
+  "openai",
+  "anthropic",
+  "custom"
+]);
+
+export function inferAiProviderFromKey(rawKey: string): string | null {
+  const k = rawKey.trim();
+  if (!k) return null;
+  if (k.startsWith("gsk_")) return "groq";
+  if (k.startsWith("sk-or-")) return "openrouter";
+  if (k.startsWith("hf_")) return "huggingface";
+  if (k.startsWith("github_pat_") || k.startsWith("ghp_")) return "github";
+  if (k.startsWith("csk-")) return "cerebras";
+  if (k.startsWith("sk-ant-")) return "anthropic";
+  if (k.startsWith("sk-")) return "openai";
+  return null;
+}
+
 export function syncActiveGroqTokenCache(tokens: ApiToken[]) {
   try {
     const activeGroq = tokens.find((t) => t.provider === "groq" && t.isActive && t.tokenValue?.trim());
@@ -67,6 +96,36 @@ export function syncActiveGroqTokenCache(tokens: ApiToken[]) {
     } else {
       localStorage.removeItem("sm_active_groq_token");
       localStorage.removeItem("sm_active_groq_model");
+    }
+
+    const activeUniversalAi =
+      tokens.find(
+        (t) =>
+          t.isActive &&
+          t.tokenValue?.trim() &&
+          AI_CHAT_PROVIDERS.has(String(t.provider || "").toLowerCase()) &&
+          (t.provider !== "custom" || Boolean(t.baseUrl?.trim()))
+      ) ||
+      activeGroq;
+
+    if (activeUniversalAi) {
+      localStorage.setItem("sm_active_ai_provider", String(activeUniversalAi.provider || "groq"));
+      localStorage.setItem("sm_active_ai_token", activeUniversalAi.tokenValue.trim());
+      if (activeUniversalAi.baseUrl?.trim()) {
+        localStorage.setItem("sm_active_ai_base_url", activeUniversalAi.baseUrl.trim());
+      } else {
+        localStorage.removeItem("sm_active_ai_base_url");
+      }
+      if (activeUniversalAi.model?.trim()) {
+        localStorage.setItem("sm_active_ai_model", activeUniversalAi.model.trim());
+      } else {
+        localStorage.removeItem("sm_active_ai_model");
+      }
+    } else {
+      localStorage.removeItem("sm_active_ai_provider");
+      localStorage.removeItem("sm_active_ai_token");
+      localStorage.removeItem("sm_active_ai_base_url");
+      localStorage.removeItem("sm_active_ai_model");
     }
   } catch {
     // Ignore storage errors
@@ -595,9 +654,12 @@ export class LocalDB {
     const existing = list.find((x) => x.id === id);
 
     let updatedList = list;
-    if (t.provider === "groq" && t.isActive) {
+    const isAiProvider = AI_CHAT_PROVIDERS.has(String(t.provider || "").toLowerCase());
+    if (isAiProvider && t.isActive) {
       updatedList = list.map((item) =>
-        item.provider === "groq" && item.id !== id ? { ...item, isActive: false } : item
+        AI_CHAT_PROVIDERS.has(String(item.provider || "").toLowerCase()) && item.id !== id
+          ? { ...item, isActive: false }
+          : item
       );
     }
 

@@ -27,6 +27,132 @@ const GROQ_FREE_FALLBACK_MODELS = [
   "allam-2-7b"
 ];
 
+export interface UniversalAiPreset {
+  label: string;
+  baseUrl: string;
+  defaultModel: string;
+  freeModels: string[];
+  keysUrl: string;
+}
+
+export const UNIVERSAL_AI_PRESETS: Record<string, UniversalAiPreset> = {
+  groq: {
+    label: "Groq Cloud AI (Free)",
+    baseUrl: "https://api.groq.com/openai/v1",
+    defaultModel: DEFAULT_GROQ_MODEL,
+    freeModels: GROQ_FREE_FALLBACK_MODELS,
+    keysUrl: "https://console.groq.com/keys"
+  },
+  openrouter: {
+    label: "OpenRouter (:free Models)",
+    baseUrl: "https://openrouter.ai/api/v1",
+    defaultModel: "meta-llama/llama-3.3-70b-instruct:free",
+    freeModels: [
+      "meta-llama/llama-3.3-70b-instruct:free",
+      "google/gemma-3-27b-it:free",
+      "qwen/qwen3-coder:free",
+      "deepseek/deepseek-r1-0528:free"
+    ],
+    keysUrl: "https://openrouter.ai/keys"
+  },
+  huggingface: {
+    label: "Hugging Face Inference (Free)",
+    baseUrl: "https://router.huggingface.co/v1",
+    defaultModel: "Qwen/Qwen2.5-72B-Instruct",
+    freeModels: [
+      "Qwen/Qwen2.5-72B-Instruct",
+      "meta-llama/Llama-3.3-70B-Instruct",
+      "mistralai/Mistral-7B-Instruct-v0.3"
+    ],
+    keysUrl: "https://huggingface.co/settings/tokens"
+  },
+  github: {
+    label: "GitHub Models (Free Tier)",
+    baseUrl: "https://models.inference.ai.azure.com",
+    defaultModel: "gpt-4o-mini",
+    freeModels: ["gpt-4o-mini", "gpt-4o", "Meta-Llama-3.1-70B-Instruct", "Mistral-small"],
+    keysUrl: "https://github.com/settings/tokens"
+  },
+  cerebras: {
+    label: "Cerebras Cloud (Free Tier)",
+    baseUrl: "https://api.cerebras.ai/v1",
+    defaultModel: "llama-3.3-70b",
+    freeModels: ["llama-3.3-70b", "llama3.1-8b", "qwen-3-32b"],
+    keysUrl: "https://cloud.cerebras.ai/"
+  },
+  sambanova: {
+    label: "SambaNova Cloud (Free Tier)",
+    baseUrl: "https://api.sambanova.ai/v1",
+    defaultModel: "Meta-Llama-3.3-70B-Instruct",
+    freeModels: ["Meta-Llama-3.3-70B-Instruct", "DeepSeek-R1-Distill-Llama-70B", "Qwen2.5-72B-Instruct"],
+    keysUrl: "https://cloud.sambanova.ai/apis"
+  },
+  mistral: {
+    label: "Mistral AI (Free Tier)",
+    baseUrl: "https://api.mistral.ai/v1",
+    defaultModel: "mistral-small-latest",
+    freeModels: ["mistral-small-latest", "open-mistral-nemo"],
+    keysUrl: "https://console.mistral.ai/api-keys/"
+  },
+  together: {
+    label: "Together AI (Free Models)",
+    baseUrl: "https://api.together.xyz/v1",
+    defaultModel: "meta-llama/Llama-3.3-70B-Instruct-Turbo-Free",
+    freeModels: [
+      "meta-llama/Llama-3.3-70B-Instruct-Turbo-Free",
+      "deepseek-ai/DeepSeek-R1-Distill-Llama-70B-free"
+    ],
+    keysUrl: "https://api.together.xyz/settings/api-keys"
+  },
+  deepseek: {
+    label: "DeepSeek API",
+    baseUrl: "https://api.deepseek.com/v1",
+    defaultModel: "deepseek-chat",
+    freeModels: ["deepseek-chat", "deepseek-reasoner"],
+    keysUrl: "https://platform.deepseek.com/api_keys"
+  },
+  cohere: {
+    label: "Cohere (Free Trial)",
+    baseUrl: "https://api.cohere.ai/compatibility/v1",
+    defaultModel: "command-r-plus",
+    freeModels: ["command-r-plus", "command-r"],
+    keysUrl: "https://dashboard.cohere.com/api-keys"
+  },
+  openai: {
+    label: "OpenAI API",
+    baseUrl: "https://api.openai.com/v1",
+    defaultModel: "gpt-4o-mini",
+    freeModels: ["gpt-4o-mini", "gpt-4o"],
+    keysUrl: "https://platform.openai.com/api-keys"
+  },
+  anthropic: {
+    label: "Anthropic Claude",
+    baseUrl: "https://api.anthropic.com/v1",
+    defaultModel: "claude-3-5-haiku-latest",
+    freeModels: ["claude-3-5-haiku-latest", "claude-3-5-sonnet-latest"],
+    keysUrl: "https://console.anthropic.com/settings/keys"
+  },
+  custom: {
+    label: "Custom OpenAI-Compatible API",
+    baseUrl: "",
+    defaultModel: "gpt-4o-mini",
+    freeModels: [],
+    keysUrl: ""
+  }
+};
+
+export function inferClientProviderFromKey(rawKey: string): string {
+  const k = rawKey.trim();
+  if (k.startsWith("gsk_")) return "groq";
+  if (k.startsWith("sk-or-")) return "openrouter";
+  if (k.startsWith("hf_")) return "huggingface";
+  if (k.startsWith("github_pat_") || k.startsWith("ghp_")) return "github";
+  if (k.startsWith("csk-")) return "cerebras";
+  if (k.startsWith("sk-ant-")) return "anthropic";
+  if (k.startsWith("sk-")) return "openai";
+  return "custom";
+}
+
 const VALID_CATEGORIES = new Set<string>(["WORK", "STUDY", "TECH", "ENTERTAINMENT", "OTHER"]);
 
 export function getDomain(url: string): string {
@@ -48,11 +174,50 @@ export interface EmailVerificationResult {
   nameHeuristic?: string;
 }
 
+export interface ChatAttachment {
+  name: string;
+  mimeType: string;
+  size: number;
+  dataBase64?: string;
+  textContent?: string;
+}
+
+export interface WebImageResult {
+  title: string;
+  imageUrl: string;
+  thumbnailUrl: string;
+  pageUrl: string;
+  source: string;
+  width?: number;
+  height?: number;
+}
+
+export interface WebSearchResult {
+  answer: string;
+  sources: { title: string; url: string }[];
+  provider: string;
+}
+
+export interface GeneratedImageResult {
+  imageDataUrl: string;
+  mimeType: string;
+  promptUsed: string;
+  provider: string;
+}
+
+export interface DownloadFilePayload {
+  filename: string;
+  content: string;
+  mimeType: string;
+}
+
 export interface ChatWorkspaceContext {
   folders?: Folder[];
   tags?: Tag[];
   prompts?: AIPrompt[];
   tokens?: ApiToken[];
+  ssoEmails?: string[];
+  attachments?: ChatAttachment[];
 }
 
 function getActiveGroqToken(): string {
@@ -72,6 +237,49 @@ function getActiveGroqModel(): string {
   }
 }
 
+export function getActiveUniversalAiConfig(): {
+  provider: string;
+  apiKey: string;
+  baseUrl: string;
+  model: string;
+} {
+  try {
+    const uToken = localStorage.getItem("sm_active_ai_token")?.trim() || "";
+    const uProvider = (localStorage.getItem("sm_active_ai_provider") || "").trim().toLowerCase();
+    const uBase = (localStorage.getItem("sm_active_ai_base_url") || "").trim();
+    const uModel = (localStorage.getItem("sm_active_ai_model") || "").trim();
+    if (uToken && uToken !== "MY_GROQ_API_KEY") {
+      const provider = uProvider || inferClientProviderFromKey(uToken);
+      const preset = UNIVERSAL_AI_PRESETS[provider] || UNIVERSAL_AI_PRESETS.custom;
+      return {
+        provider,
+        apiKey: uToken,
+        baseUrl: (uBase || preset.baseUrl).replace(/\/+$/, ""),
+        model: uModel || preset.defaultModel
+      };
+    }
+  } catch {
+    // Ignore
+  }
+
+  const groqKey = getActiveGroqToken();
+  if (groqKey) {
+    return {
+      provider: "groq",
+      apiKey: groqKey,
+      baseUrl: UNIVERSAL_AI_PRESETS.groq.baseUrl,
+      model: getActiveGroqModel() || DEFAULT_GROQ_MODEL
+    };
+  }
+
+  return {
+    provider: "none",
+    apiKey: "",
+    baseUrl: "",
+    model: ""
+  };
+}
+
 function getAiHeaders(): Record<string, string> {
   const headers: Record<string, string> = { "Content-Type": "application/json" };
   const activeGroq = getActiveGroqToken();
@@ -81,6 +289,13 @@ function getAiHeaders(): Record<string, string> {
   const activeModel = getActiveGroqModel();
   if (activeModel) {
     headers["x-groq-model"] = activeModel;
+  }
+  const universal = getActiveUniversalAiConfig();
+  if (universal.apiKey) {
+    headers["x-ai-provider"] = universal.provider;
+    headers["x-ai-api-key"] = universal.apiKey;
+    if (universal.baseUrl) headers["x-ai-base-url"] = universal.baseUrl;
+    if (universal.model) headers["x-ai-model"] = universal.model;
   }
   return headers;
 }
@@ -198,23 +413,37 @@ async function postBackendOrDetectStatic<T>(
   }
 }
 
-async function callDirectGroq(opts: {
+async function callDirectUniversalAi(opts: {
   model?: string;
   messages: { role: "system" | "user" | "assistant"; content: string }[];
   jsonMode?: boolean;
   temperature?: number;
   maxTokens?: number;
 }): Promise<{ content: string; modelUsed: string }> {
-  const apiKey = getActiveGroqToken();
-  if (!apiKey) {
+  const cfg = getActiveUniversalAiConfig();
+  if (!cfg.apiKey) {
     throw new Error(
-      "الخادم الخلفي (/api/ai) غير متاح أو بدون مفتاح، ولا يوجد مفتاح Groq نشط في خزنة التوكينات."
+      "الخادم الخلفي (/api/ai) غير متاح أو بدون مفتاح، ولا يوجد مفتاح ذكاء اصطناعي نشط في خزنة التوكينات."
     );
   }
 
-  const primary = resolveClientGroqModel(opts.model);
+  const cleanBase = (cfg.baseUrl || UNIVERSAL_AI_PRESETS[cfg.provider]?.baseUrl || "").replace(/\/chat\/completions\/?$/i, "").replace(/\/+$/, "");
+  if (!cleanBase) {
+    throw new Error("Base URL is required for custom AI provider");
+  }
+  const endpointUrl = `${cleanBase}/chat/completions`;
+  const preset = UNIVERSAL_AI_PRESETS[cfg.provider] || UNIVERSAL_AI_PRESETS.custom;
+
+  const explicitModel = String(opts.model || "").trim();
+  const primary =
+    explicitModel && explicitModel !== "auto" && explicitModel !== "active-vault"
+      ? cfg.provider === "groq"
+        ? resolveClientGroqModel(explicitModel)
+        : explicitModel
+      : cfg.model || preset.defaultModel;
+
   const queue: string[] = [primary];
-  for (const fb of GROQ_FREE_FALLBACK_MODELS) {
+  for (const fb of preset.freeModels) {
     if (!queue.includes(fb)) queue.push(fb);
   }
 
@@ -232,32 +461,35 @@ async function callDirectGroq(opts: {
         payload.response_format = { type: "json_object" };
       }
 
-      const resp = await fetch(GROQ_CHAT_COMPLETIONS_URL, {
+      const headers: Record<string, string> = {
+        Authorization: `Bearer ${cfg.apiKey}`,
+        "Content-Type": "application/json"
+      };
+      if (cfg.provider === "openrouter") {
+        headers["HTTP-Referer"] = typeof window !== "undefined" ? window.location.origin : "https://smart-workspace.local";
+        headers["X-Title"] = "Smart Bookmark & Email Manager";
+      }
+
+      const resp = await fetch(endpointUrl, {
         method: "POST",
-        headers: {
-          Authorization: `Bearer ${apiKey}`,
-          "Content-Type": "application/json"
-        },
+        headers,
         body: JSON.stringify(payload)
       });
 
       const data: any = await resp.json().catch(() => ({}));
       if (!resp.ok) {
-        const msg = data?.error?.message || data?.message || `Groq HTTP ${resp.status}`;
+        const msg = data?.error?.message || data?.message || `${cfg.provider} HTTP ${resp.status}`;
         if (resp.status === 401 || msg.toLowerCase().includes("invalid api key")) {
           throw new Error(msg);
         }
         if (
           opts.jsonMode &&
-          resp.status === 400 &&
+          (resp.status === 400 || resp.status === 422) &&
           (msg.toLowerCase().includes("response_format") || msg.toLowerCase().includes("json"))
         ) {
-          const retry = await fetch(GROQ_CHAT_COMPLETIONS_URL, {
+          const retry = await fetch(endpointUrl, {
             method: "POST",
-            headers: {
-              Authorization: `Bearer ${apiKey}`,
-              "Content-Type": "application/json"
-            },
+            headers,
             body: JSON.stringify({
               model: candidate,
               messages: opts.messages,
@@ -269,7 +501,7 @@ async function callDirectGroq(opts: {
           if (retry.ok) {
             return {
               content: String(retryData?.choices?.[0]?.message?.content || ""),
-              modelUsed: candidate
+              modelUsed: `${cfg.provider} (${candidate})`
             };
           }
         }
@@ -279,7 +511,7 @@ async function callDirectGroq(opts: {
 
       return {
         content: String(data?.choices?.[0]?.message?.content || ""),
-        modelUsed: candidate
+        modelUsed: `${cfg.provider} (${candidate})`
       };
     } catch (err: any) {
       lastError = err;
@@ -289,7 +521,7 @@ async function callDirectGroq(opts: {
     }
   }
 
-  throw lastError || new Error("Groq API call failed across all fallback models");
+  throw lastError || new Error(`${cfg.provider} API call failed across all fallback models`);
 }
 
 function isLocalBuiltinPreferred(explicitModel?: string): boolean {
@@ -310,10 +542,15 @@ export class AIService {
   static async checkServerAiHealth(): Promise<{
     backendAvailable: boolean;
     groqConfigured: boolean;
+    aiConfigured: boolean;
+    activeProvider: string;
+    activeModel: string;
+    geminiConfigured: boolean;
     serverEnvConfigured: boolean;
     hasClientKey: boolean;
   }> {
-    const hasClientKey = Boolean(getActiveGroqToken());
+    const universal = getActiveUniversalAiConfig();
+    const hasClientKey = Boolean(universal.apiKey);
     try {
       const resp = await trackedFetch("/api/health", { method: "GET", headers: getAiHeaders() }, "ai");
       const contentType = resp.headers.get("content-type") || "";
@@ -322,6 +559,10 @@ export class AIService {
         return {
           backendAvailable: true,
           groqConfigured: Boolean(data?.groqConfigured),
+          aiConfigured: Boolean(data?.aiConfigured || data?.groqConfigured || data?.geminiConfigured || hasClientKey),
+          activeProvider: String(data?.activeProvider || universal.provider || "none"),
+          activeModel: String(data?.activeModel || universal.model || DEFAULT_GROQ_MODEL),
+          geminiConfigured: Boolean(data?.geminiConfigured),
           serverEnvConfigured: Boolean(data?.serverEnvConfigured),
           hasClientKey
         };
@@ -331,23 +572,70 @@ export class AIService {
     }
     return {
       backendAvailable: false,
-      groqConfigured: hasClientKey,
+      groqConfigured: hasClientKey && universal.provider === "groq",
+      aiConfigured: hasClientKey,
+      activeProvider: universal.provider,
+      activeModel: universal.model || DEFAULT_GROQ_MODEL,
+      geminiConfigured: false,
       serverEnvConfigured: false,
       hasClientKey
     };
   }
 
-  static saveInlineGroqKey(apiKey: string): void {
-    const clean = apiKey.trim();
-    if (!clean) {
+  static saveInlineAiConfig(cfg: {
+    provider?: string;
+    apiKey: string;
+    baseUrl?: string;
+    model?: string;
+  }): void {
+    const cleanKey = cfg.apiKey.trim();
+    if (!cleanKey) {
+      localStorage.removeItem("sm_active_ai_provider");
+      localStorage.removeItem("sm_active_ai_token");
+      localStorage.removeItem("sm_active_ai_base_url");
+      localStorage.removeItem("sm_active_ai_model");
       localStorage.removeItem("sm_active_groq_token");
+      localStorage.removeItem("sm_active_groq_model");
+      return;
+    }
+
+    const provider = (cfg.provider || inferClientProviderFromKey(cleanKey) || "custom").trim().toLowerCase();
+    const preset = UNIVERSAL_AI_PRESETS[provider] || UNIVERSAL_AI_PRESETS.custom;
+    const baseUrl = (cfg.baseUrl || preset.baseUrl).trim();
+    const model = (cfg.model || preset.defaultModel).trim();
+
+    localStorage.setItem("sm_active_ai_provider", provider);
+    localStorage.setItem("sm_active_ai_token", cleanKey);
+    if (baseUrl) {
+      localStorage.setItem("sm_active_ai_base_url", baseUrl);
     } else {
-      localStorage.setItem("sm_active_groq_token", clean);
+      localStorage.removeItem("sm_active_ai_base_url");
+    }
+    if (model) {
+      localStorage.setItem("sm_active_ai_model", model);
+    } else {
+      localStorage.removeItem("sm_active_ai_model");
+    }
+
+    if (provider === "groq") {
+      localStorage.setItem("sm_active_groq_token", cleanKey);
+      if (model) localStorage.setItem("sm_active_groq_model", model);
+    } else {
+      localStorage.removeItem("sm_active_groq_token");
+      localStorage.removeItem("sm_active_groq_model");
     }
   }
 
+  static getInlineAiConfig(): { provider: string; apiKey: string; baseUrl: string; model: string } {
+    return getActiveUniversalAiConfig();
+  }
+
+  static saveInlineGroqKey(apiKey: string): void {
+    this.saveInlineAiConfig({ provider: "groq", apiKey });
+  }
+
   static getSavedInlineGroqKey(): string {
-    return getActiveGroqToken();
+    return getActiveUniversalAiConfig().apiKey;
   }
 
   static async analyzeUrl(
@@ -386,7 +674,7 @@ export class AIService {
 Reply in ${language === "ar" ? "Arabic" : "English"}.
 Return ONLY raw JSON.`;
 
-      const { content } = await callDirectGroq({
+      const { content } = await callDirectUniversalAi({
         jsonMode: true,
         messages: [
           { role: "system", content: customSystem },
@@ -452,8 +740,7 @@ Return ONLY raw JSON.`;
 - BOOKMARKS: ${JSON.stringify(bookmarks.map((b) => ({ id: b.id, title: b.title, desc: b.description, url: b.url, cat: b.category, tags: b.tags, favorite: b.favorite })))}
 - EMAILS: ${JSON.stringify(emails.map((e) => ({ id: e.id, name: e.name, email: e.email, comp: e.company, tags: e.tags, favorite: e.favorite })))}`;
 
-      const { content } = await callDirectGroq({
-        model: FAST_GROQ_MODEL,
+      const { content } = await callDirectUniversalAi({
         jsonMode: true,
         messages: [
           { role: "system", content: customSystem },
@@ -478,7 +765,12 @@ Return ONLY raw JSON.`;
     model: string = "auto",
     context: ChatWorkspaceContext = {}
   ): Promise<{ text: string; action?: string; payload?: any; modelUsed?: string }> {
-    if (isLocalBuiltinPreferred(model)) {
+    const attachments = context.attachments || [];
+    const ssoEmails = Array.isArray(context.ssoEmails) ? context.ssoEmails : [];
+    const hasAttachments = attachments.length > 0;
+    const hasBinaryOnlyAttachments = attachments.some((a) => !a.textContent && Boolean(a.dataBase64));
+
+    if (isLocalBuiltinPreferred(model) && !hasBinaryOnlyAttachments) {
       return runLocalChat(messages, bookmarks, emails, language, context);
     }
 
@@ -509,15 +801,19 @@ Return ONLY raw JSON.`;
     }));
 
     try {
+      // Use multimodal endpoint whenever attachments exist OR free Gemini engine is selected
+      const endpoint = hasAttachments || model === "gemini-4-hydrogen" ? "/api/ai/multimodal-chat" : "/api/ai/chat";
       const res = await postBackendOrDetectStatic<{
         text: string;
         action?: string;
         payload?: any;
         modelUsed?: string;
-      }>("/api/ai/chat", {
+      }>(endpoint, {
         messages,
+        attachments: hasAttachments ? attachments : undefined,
         bookmarks,
         emails,
+        ssoEmails,
         folders: folderSummaries,
         tags: tagSummaries,
         prompts: promptSummaries,
@@ -537,28 +833,39 @@ Return ONLY raw JSON.`;
       const eSummary = emails
         .map((e) => `- ${e.name || "NoName"}: Mail: ${e.email}, Comp: ${e.company || "None"}, FolderId: ${e.folderId || "none"}, Priority: ${e.priority}, ID: ${e.id}`)
         .join("\n");
+      const ssoSummary = ssoEmails.length > 0 ? `\nIMPORTED FILE / QUICK SSO EMAILS:\n${ssoEmails.map((em) => `- ${em}`).join("\n")}` : "";
       const fSummary = folderSummaries
         .map((f) => `- Folder "${f.name}" (ID: ${f.id}, Type: ${f.type})`)
+        .join("\n");
+      const attachmentTextContext = attachments
+        .map((att) =>
+          att.textContent
+            ? `\n[File: ${att.name} (${att.mimeType})]\n${att.textContent.slice(0, 30000)}`
+            : `\n[Attached file: ${att.name} (${att.mimeType})]`
+        )
         .join("\n");
 
       const systemInstruction = `${customSystem}
 Primary user language: ${language === "ar" ? "Arabic (العربية)" : "English"}.
 BOOKMARKS:\n${bSummary || "None"}
-EMAILS:\n${eSummary || "None"}
+EMAILS:\n${eSummary || "None"}${ssoSummary}
 FOLDERS:\n${fSummary || "None"}
 TAGS: ${JSON.stringify(tagSummaries)}
 PROMPTS: ${JSON.stringify(promptSummaries)}
 TOKENS: ${JSON.stringify(safeTokenSummaries)}
 Always return STRICT valid JSON.`;
 
-      const { content, modelUsed } = await callDirectGroq({
+      const { content, modelUsed } = await callDirectUniversalAi({
         model,
         jsonMode: true,
         messages: [
           { role: "system", content: systemInstruction },
-          ...messages.map((m) => ({
+          ...messages.map((m, idx, arr) => ({
             role: (m.role === "user" ? "user" : "assistant") as "user" | "assistant",
-            content: String(m.content || "")
+            content:
+              idx === arr.length - 1 && attachmentTextContext
+                ? `${String(m.content || "")}${attachmentTextContext}`
+                : String(m.content || "")
           }))
         ]
       });
@@ -579,6 +886,124 @@ Always return STRICT valid JSON.`;
       // Seamless automatic fallback to Built-in Local Engine if external AI key is absent or network fails
       return runLocalChat(messages, bookmarks, emails, language, context);
     }
+  }
+
+  static async searchWeb(query: string, language: string = "ar"): Promise<WebSearchResult> {
+    const res = await postBackendOrDetectStatic<WebSearchResult>("/api/ai/web-search", { query, language });
+    if (res.mode === "backend") {
+      return {
+        answer: res.data.answer || "",
+        sources: Array.isArray(res.data.sources) ? res.data.sources : [],
+        provider: res.data.provider || "web-search"
+      };
+    }
+    throw new Error(language === "ar" ? "خدمة البحث على الإنترنت غير متاحة حالياً." : "Web search endpoint unavailable.");
+  }
+
+  static async searchWebImages(query: string, count: number = 6): Promise<{ images: WebImageResult[]; translatedQuery?: string }> {
+    const res = await postBackendOrDetectStatic<{ images: WebImageResult[]; translatedQuery?: string }>("/api/ai/image-search", {
+      query,
+      count
+    });
+    if (res.mode === "backend") {
+      return {
+        images: Array.isArray(res.data.images) ? res.data.images : [],
+        translatedQuery: res.data.translatedQuery
+      };
+    }
+    throw new Error("Web image search endpoint unavailable.");
+  }
+
+  static async generateFreeImage(
+    prompt: string,
+    referenceImage?: { mimeType: string; dataBase64: string }
+  ): Promise<GeneratedImageResult> {
+    const res = await postBackendOrDetectStatic<GeneratedImageResult>("/api/ai/generate-image", {
+      prompt,
+      referenceImage
+    });
+    if (res.mode === "backend") {
+      return res.data;
+    }
+    throw new Error("Image generation endpoint unavailable.");
+  }
+
+  static async transcribeAudio(
+    dataBase64: string,
+    mimeType: string,
+    language: string = "ar"
+  ): Promise<{ text: string; modelUsed?: string }> {
+    const res = await postBackendOrDetectStatic<{ text: string; modelUsed?: string }>("/api/ai/transcribe", {
+      dataBase64,
+      mimeType,
+      language
+    });
+    if (res.mode === "backend") {
+      return res.data;
+    }
+    throw new Error(language === "ar" ? "تعذر تحويل الصوت إلى نص عبر الخادم." : "Audio transcription endpoint unavailable.");
+  }
+
+  static async generateSpeech(text: string, voiceName: string = "Kore"): Promise<{ audioDataUrl: string; modelUsed?: string }> {
+    const res = await postBackendOrDetectStatic<{ audioDataUrl: string; modelUsed?: string }>("/api/ai/tts", {
+      text,
+      voiceName
+    });
+    if (res.mode === "backend") {
+      return res.data;
+    }
+    throw new Error("TTS endpoint unavailable.");
+  }
+
+  static downloadBlobFile(filename: string, content: string, mimeType: string = "text/plain;charset=utf-8"): void {
+    const blob = new Blob([content], { type: mimeType });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename || "download.txt";
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  }
+
+  static downloadDataUrlFile(filename: string, dataUrl: string): void {
+    const a = document.createElement("a");
+    a.href = dataUrl;
+    a.download = filename || "image.png";
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+  }
+
+  static async downloadExternalImage(imageUrl: string, filename: string = "web-image"): Promise<void> {
+    try {
+      const proxyUrl = `/api/ai/proxy-download-image?url=${encodeURIComponent(imageUrl)}&filename=${encodeURIComponent(filename)}`;
+      const resp = await fetch(proxyUrl);
+      if (resp.ok) {
+        const blob = await resp.blob();
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        const ext = blob.type.includes("png") ? "png" : blob.type.includes("webp") ? "webp" : blob.type.includes("svg") ? "svg" : "jpg";
+        a.download = filename.includes(".") ? filename : `${filename}.${ext}`;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+        return;
+      }
+    } catch {
+      // Fallback below
+    }
+    const a = document.createElement("a");
+    a.href = imageUrl;
+    a.target = "_blank";
+    a.rel = "noopener noreferrer";
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
   }
 
   static async fixBrokenUrl(
@@ -605,8 +1030,7 @@ Always return STRICT valid JSON.`;
       const isAr = language === "ar";
       const prompt = `Broken URL: "${url}", Title: "${title}". Reply in ${isAr ? "Arabic" : "English"}.`;
 
-      const { content } = await callDirectGroq({
-        model: FAST_GROQ_MODEL,
+      const { content } = await callDirectUniversalAi({
         jsonMode: true,
         messages: [
           { role: "system", content: customSystem },
@@ -639,8 +1063,7 @@ Always return STRICT valid JSON.`;
         return res.data.translatedText || "";
       }
 
-      const { content } = await callDirectGroq({
-        model: FAST_GROQ_MODEL,
+      const { content } = await callDirectUniversalAi({
         jsonMode: false,
         messages: [
           { role: "system", content: customSystem },
@@ -679,13 +1102,19 @@ Always return STRICT valid JSON.`;
         };
       }
     } catch {
-      // Fallback to direct Groq check below
+      // Fallback to direct provider check below
     }
 
-    if (payload.provider === "groq" && payload.tokenValue.trim()) {
+    const token = payload.tokenValue.trim();
+    const prov = String(payload.provider || inferClientProviderFromKey(token) || "custom").toLowerCase();
+    const preset = UNIVERSAL_AI_PRESETS[prov];
+    const cleanBase = (payload.baseUrl || preset?.baseUrl || "").replace(/\/chat\/completions\/?$/i, "").replace(/\/+$/, "");
+
+    if (token && cleanBase) {
       try {
-        const resp = await fetch(GROQ_MODELS_URL, {
-          headers: { Authorization: `Bearer ${payload.tokenValue.trim()}`, Accept: "application/json" }
+        const modelsUrl = cleanBase.endsWith("/models") ? cleanBase : `${cleanBase}/models`;
+        const resp = await fetch(modelsUrl, {
+          headers: { Authorization: `Bearer ${token}`, Accept: "application/json" }
         });
         const data: any = await resp.json().catch(() => ({}));
         if (resp.ok) {
@@ -693,7 +1122,7 @@ Always return STRICT valid JSON.`;
           return {
             valid: true,
             status: resp.status,
-            detail: count !== undefined ? `Verified (${count} models accessible)` : "Verified & Active",
+            detail: count !== undefined ? `Verified ${prov.toUpperCase()} (${count} models accessible)` : "Verified & Active",
             checkedAt: new Date().toISOString()
           };
         }
@@ -721,30 +1150,47 @@ Always return STRICT valid JSON.`;
     };
   }
 
-  static async fetchGroqModels(customApiKey?: string): Promise<{ live: boolean; defaultModel: string; models: string[] }> {
+  static async fetchGroqModels(
+    customApiKey?: string,
+    provider?: string,
+    customBaseUrl?: string
+  ): Promise<{ live: boolean; defaultModel: string; models: string[] }> {
+    const universal = getActiveUniversalAiConfig();
+    const targetProvider = (provider || (universal.provider !== "none" ? universal.provider : "groq")).toLowerCase();
+    const preset = UNIVERSAL_AI_PRESETS[targetProvider] || UNIVERSAL_AI_PRESETS.groq;
     const headers = getAiHeaders();
     if (customApiKey?.trim()) {
-      headers["x-groq-api-key"] = customApiKey.trim();
+      headers["x-ai-api-key"] = customApiKey.trim();
+      headers["x-ai-provider"] = targetProvider;
+      if (targetProvider === "groq") headers["x-groq-api-key"] = customApiKey.trim();
+    }
+    if (customBaseUrl?.trim()) {
+      headers["x-ai-base-url"] = customBaseUrl.trim();
     }
     try {
-      const response = await trackedFetch("/api/ai/models", { method: "GET", headers }, "ai");
+      const response = await trackedFetch(
+        `/api/ai/models?provider=${encodeURIComponent(targetProvider)}`,
+        { method: "GET", headers },
+        "ai"
+      );
       const contentType = response.headers.get("content-type") || "";
       if (response.ok && contentType.includes("application/json")) {
         const data = await response.json().catch(() => ({}));
         return {
           live: Boolean(data?.live),
-          defaultModel: String(data?.defaultModel || DEFAULT_GROQ_MODEL),
-          models: Array.isArray(data?.models) ? data.models : GROQ_FREE_FALLBACK_MODELS
+          defaultModel: String(data?.defaultModel || preset.defaultModel || DEFAULT_GROQ_MODEL),
+          models: Array.isArray(data?.models) ? data.models : preset.freeModels
         };
       }
     } catch {
-      // Fall through to direct Groq model query
+      // Fall through to direct model query
     }
 
-    const apiKey = customApiKey?.trim() || getActiveGroqToken();
-    if (apiKey) {
+    const apiKey = customApiKey?.trim() || universal.apiKey || getActiveGroqToken();
+    const directBase = (customBaseUrl?.trim() || preset.baseUrl || "").replace(/\/+$/, "");
+    if (apiKey && directBase) {
       try {
-        const resp = await fetch(GROQ_MODELS_URL, {
+        const resp = await fetch(`${directBase}/models`, {
           headers: { Authorization: `Bearer ${apiKey}`, Accept: "application/json" }
         });
         if (resp.ok) {
@@ -752,10 +1198,10 @@ Always return STRICT valid JSON.`;
           const liveModels = Array.isArray(payload?.data)
             ? payload.data
                 .map((x: any) => String(x?.id || "").trim())
-                .filter((id: string) => Boolean(id) && !isNonChatGroqModel(id))
+                .filter((id: string) => Boolean(id) && (targetProvider !== "groq" || !isNonChatGroqModel(id)))
             : [];
           if (liveModels.length > 0) {
-            return { live: true, defaultModel: DEFAULT_GROQ_MODEL, models: liveModels };
+            return { live: true, defaultModel: preset.defaultModel, models: liveModels.slice(0, 25) };
           }
         }
       } catch {
@@ -765,8 +1211,8 @@ Always return STRICT valid JSON.`;
 
     return {
       live: false,
-      defaultModel: DEFAULT_GROQ_MODEL,
-      models: GROQ_FREE_FALLBACK_MODELS
+      defaultModel: preset.defaultModel || DEFAULT_GROQ_MODEL,
+      models: preset.freeModels.length > 0 ? preset.freeModels : GROQ_FREE_FALLBACK_MODELS
     };
   }
 }
